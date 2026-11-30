@@ -50,11 +50,12 @@ def test_a_tool_name_is_cleaned_and_capped():
 
 # --- the snapshot ----------------------------------------------------------
 
-def test_the_snapshot_keeps_40_and_says_why_the_rest_are_not_used():
-    listed = {"tools": [{"name": f"t{i}", "inputSchema": {}} for i in range(45)]}
+def test_the_snapshot_keeps_100_and_says_why_the_rest_are_not_used():
+    listed = {"tools": [{"name": f"t{i}", "inputSchema": {}} for i in range(105)]}
     used, skipped = own_mcp.snapshot("acme", listed)
-    assert len(used) == 40
-    assert len(skipped) == 5
+    assert len(used) == 100
+    assert skipped == [f"t{i}: only the first 100 tools are used."
+                       for i in range(100, 105)]
     assert used[0]["name"] == "own-acme_t0" and used[0]["tool"] == "t0"
 
 
@@ -70,12 +71,6 @@ def test_a_name_with_nothing_usable_in_it_is_not_used():
     # "!!!" cleans to "___", which is still a name; an empty one is not.
     used2, skipped2 = own_mcp.snapshot("acme", {"tools": [{"name": "  "}]})
     assert used2 == [] and len(skipped2) == 1
-
-
-def test_a_schema_over_8kb_is_not_used():
-    big = {"tools": [{"name": "big", "inputSchema": {"d": "x" * 9000}}]}
-    used, skipped = own_mcp.snapshot("acme", big)
-    assert used == [] and len(skipped) == 1
 
 
 def test_two_tools_that_clean_to_one_name_keep_the_first():
@@ -161,3 +156,33 @@ def test_the_jev_note_has_no_ellipsis_when_nothing_was_cut():
     note = own_mcp.jev_note([{"label": "Acme", "tools": [{"tool": "a"}, {"tool": "b"}]},
                              {"label": "Zed", "tools": [{"tool": "c"}]}])
     assert note == " and their own servers: Acme (a, b); Zed (c)"
+
+
+# --- a big real server (Notion's hosted one, measured 2026-11-30) ------------
+
+def _schema(size):
+    return {"type": "object", "properties": {"x": {"type": "string",
+                                                   "description": "d" * size}}}
+
+
+def test_notions_write_tools_fit():
+    """notion-create-pages is 11 KB and notion-update-page 11 KB; the 8 KB
+    cap dropped both, so "create a page" could only be guessed at."""
+    used, not_used = own_mcp.snapshot("notion", {"tools": [
+        {"name": "notion-create-pages", "inputSchema": _schema(11_000)},
+        {"name": "notion-query-data-sources", "inputSchema": _schema(28_000)}]})
+    assert [t["tool"] for t in used] == ["notion-create-pages",
+                                         "notion-query-data-sources"]
+    assert not_used == []
+
+
+def test_all_77_of_notions_tools_are_used():
+    used, not_used = own_mcp.snapshot("notion", {"tools": [
+        {"name": f"notion-t{i}"} for i in range(77)]})
+    assert len(used) == 77 and not_used == []
+
+
+def test_a_schema_over_32_kb_is_still_left_out_and_says_so():
+    used, not_used = own_mcp.snapshot("x", {"tools": [
+        {"name": "huge", "inputSchema": _schema(33_000)}]})
+    assert used == [] and not_used == ["huge: its input description is over 32 KB."]
