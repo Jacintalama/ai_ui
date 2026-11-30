@@ -352,4 +352,5 @@ def test_main_app_mounts_the_router():
     paths = {getattr(r, "path", "") for r in R.router.routes}
     assert paths == {"/own-mcp/servers", "/own-mcp/servers/test",
                      "/own-mcp/servers/{server_id}/refresh",
-                     "/own-mcp/servers/{server_id}", "/own-mcp/tools", "/own-mcp/call"}
+                     "/own-mcp/servers/{server_id}", "/own-mcp/tools", "/own-mcp/call",
+                     "/own-mcp/oauth/start"}
