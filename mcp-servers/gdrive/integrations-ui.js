@@ -1595,6 +1595,11 @@
       if (s.tools && s.tools.length) {
         line(s.tools.join(', '), 'font-size:11px;color:#7a7a7a;');
       }
+      var ended = s.auth === 'oauth' && s.login_ok === false;
+      if (s.auth === 'oauth') {
+        line(ended ? 'Your login has ended' : 'Signed in',
+             'font-size:11px;color:' + (ended ? '#d9a520' : '#6fbf7f') + ';');
+      }
       if (down) {
         var when = s.checked_at ? new Date(s.checked_at) : null;
         line('Not answering since ' + (when && !isNaN(when) ? when.toLocaleString() : 'the last check'),
@@ -1611,6 +1616,11 @@
         b.addEventListener('click', onClick);
         row.appendChild(b);
         return b;
+      }
+      if (ended) {
+        // The page never holds the address (the card shows the host only),
+        // so signing in again reopens the form with the name filled in.
+        btn('Sign in again', function () { openOwnMcpPanel({ label: s.label }); });
       }
       btn('Refresh tools', function (e) {
         var b = e.currentTarget; b.disabled = true; b.textContent = 'Checking...';
@@ -1645,7 +1655,8 @@
       return card;
     }
 
-    function openOwnMcpPanel() {
+    function openOwnMcpPanel(prefill) {
+      prefill = prefill || {};
       var wrap = document.createElement('div');
       wrap.id = 'aiui-own-mcp-panel';
       wrap.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;'
@@ -1698,7 +1709,15 @@
       }
       var cancel = button('aiui-own-mcp-cancel', 'Cancel', false);
       var test = button('aiui-own-mcp-test', 'Test', false);
+      // Shown only when the server says it wants a sign-in instead of a token.
+      var signin = button('aiui-own-mcp-signin', 'Sign in', true);
+      signin.style.display = 'none';
       var save = button('aiui-own-mcp-save', 'Save', true);
+      if (prefill.label) {
+        inputs.label.value = prefill.label;
+        intro.textContent = 'Paste the address of your ' + prefill.label
+          + ' server again, then press Test to sign in.';
+      }
       box.appendChild(row);
       wrap.appendChild(box);
       function body() {
@@ -1710,8 +1729,54 @@
         result.style.color = bad ? '#e0a040' : '#bbb';
         result.textContent = text;
       }
-      function busy(on) { test.disabled = on; save.disabled = on; }
+      function busy(on) { test.disabled = on; save.disabled = on; signin.disabled = on; }
       function close() { wrap.remove(); }
+      function asksToSignIn(text) {
+        say(text, true);
+        signin.style.display = '';
+        save.style.display = 'none';
+      }
+      signin.addEventListener('click', function () {
+        // Opened inside the click, navigated once the address arrives: a
+        // window opened after a fetch has lost the click and is blocked.
+        var win = window.open('', 'aiui-oauth');
+        if (aiuiPopupBlocked(win)) {
+          say('Your browser blocked that tab. Allow it for this site, then try again.', true);
+          return;
+        }
+        busy(true); say('Opening the sign-in...');
+        function onMsg(e) {
+          if (e.origin !== location.origin || e.source !== win) return;
+          var d = e.data || {};
+          if (d.aiuiOauth !== true) return;
+          window.removeEventListener('message', onMsg);
+          busy(false);
+          if (d.ok === true) { close(); ownMcpLoad(); }
+          else { say('That sign-in did not finish. Try again.', true); }
+        }
+        window.addEventListener('message', onMsg);
+        fetch('/api/tasks/own-mcp/oauth/start', { method: 'POST', headers: authHeaders(),
+              body: JSON.stringify({ label: inputs.label.value.trim(),
+                                     url: inputs.url.value.trim() }) })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (x) {
+            if (!x.ok || !x.d || !x.d.url) {
+              try { win.close(); } catch (e) {}
+              window.removeEventListener('message', onMsg);
+              busy(false);
+              var why = x.d && x.d.detail;
+              say(typeof why === 'string' ? why : 'The sign-in could not be started.', true);
+              return;
+            }
+            win.location = x.d.url;
+            say('Finish signing in in the new tab.');
+          })
+          .catch(function () {
+            try { win.close(); } catch (e) {}
+            window.removeEventListener('message', onMsg);
+            busy(false); say('The sign-in could not be started. Try again.', true);
+          });
+      });
       cancel.addEventListener('click', close);
       wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
       wrap.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
@@ -1721,6 +1786,7 @@
           .then(function (r) { return r.json(); })
           .then(function (d) {
             busy(false);
+            if (d && d.sign_in) { asksToSignIn(d.problem || 'This server asks you to sign in.'); return; }
             if (!d || !d.ok) { say((d && d.problem) || 'That server could not be checked.', true); return; }
             var tools = d.tools || [];
             var reads = tools.filter(function (t) { return t.read_only; }).length;
@@ -1752,6 +1818,10 @@
             busy(false);
             if (!x.ok) {
               var why = x.d && x.d.detail;
+              if (typeof why === 'string' && / asks you to sign in\.$/.test(why)) {
+                asksToSignIn(why);
+                return;
+              }
               say(typeof why === 'string' ? why : 'That server could not be saved.', true);
               return;
             }
