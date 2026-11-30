@@ -2484,7 +2484,8 @@ def _with_true_agent_claims(out: dict, seen: list) -> dict:
         turns = out.get("turns")
         if not seen or not isinstance(turns, list) or not turns:
             return out
-        new = [dict(t, answer=agent_made.checked(t["answer"], seen))
+        new = [dict(t, answer=agent_made.without_agents_button(
+                    agent_made.checked(t["answer"], seen), seen))
                if isinstance(t, dict) and isinstance(t.get("answer"), str)
                else t for t in turns]
         if new == turns:

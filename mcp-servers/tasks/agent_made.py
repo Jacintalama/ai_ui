@@ -72,6 +72,30 @@ def claims_made(answer) -> bool:
                for s in _SENTENCE.split(answer))
 
 
+#: The platform's button to the agents page (app_triage, AI Agents).
+_AGENTS_BUTTON = re.compile(r"[ \t]*\[Open AI Agents\]\(#aiui-open:ai-agents\)")
+
+
+def only_previewed(seen) -> bool:
+    """True when this turn's create_agent calls only previewed an agent."""
+    kinds = [k for k, _ in seen or []]
+    return "preview" in kinds and "made" not in kinds
+
+
+def without_agents_button(answer, seen):
+    """`answer` without the "Open AI Agents" button when the turn only
+    previewed an agent: live 2026-11-30, "Here's Robin, nothing created
+    yet" sat over that button, and the page it opens had no Robin. Anything
+    unexpected comes back as it came."""
+    try:
+        if not isinstance(answer, str) or not only_previewed(seen):
+            return answer
+        out = _AGENTS_BUTTON.sub("", answer)
+        return re.sub(r"[ \t]+\n", "\n", out).rstrip() if out != answer else answer
+    except Exception:
+        return answer
+
+
 def checked(answer, seen):
     """`answer`, or, when this turn only previewed an agent and the answer
     says one was made, the service's own last preview under a line saying

@@ -747,14 +747,19 @@ def connected_line(connected) -> str:
         return ""
     names = sorted(APPS[c].label if c in APPS else str(c)
                    for c in set(connected))
+    # A tool is not a connection: n8n's and other apps' tools are listed for
+    # everyone. Live 2026-11-30, with this line in front of it, one answer
+    # of two still said "your n8n is connected" from its n8n tools.
+    tools = (" Tools for an app are listed for you whether or not it is "
+             "connected, so having a tool never means the app is connected.")
     if not names:
         return ("No app is connected in AIUI right now, whatever past chats "
-                "or the tools you can see suggest; never say one is.")
+                "or the tools you can see suggest; never say one is." + tools)
     said = (names[0] if len(names) == 1
             else ", ".join(names[:-1]) + " and " + names[-1])
     return ("Apps connected in AIUI right now: %s. No other app is connected, "
             "whatever past chats or the tools you can see suggest; never say "
-            "one is." % said)
+            "one is." % said + tools)
 
 
 def needs_assistant(p) -> bool:
