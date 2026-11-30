@@ -9,7 +9,7 @@ be decided without talking to anybody:
   the token travels in a header, and ``host_guard`` accepts http because
   n8n and Jira need it);
 - the slug and the catalogue name of each tool;
-- which tools we use (the first 40, each with a schema under 8 KB) and why
+- which tools we use (the first 100, each with a schema under 32 KB) and why
   the rest are not used;
 - which tools count as reads, and the per-person memory of that the agent
   loop asks before holding a call for approval;
@@ -26,9 +26,13 @@ from collections import OrderedDict
 from typing import Any
 
 MAX_SERVERS = 5
-MAX_TOOLS = 40
+#: Notion's hosted server offers 77 tools whose schemas reach 28 KB
+#: (measured 2026-11-30). 40 and 8 KB dropped its create-pages and
+#: update-page, so a person signed in to Notion could not write to it. A
+#: schema is only sent to the model when it picks that tool.
+MAX_TOOLS = 100
 DESC_CHARS = 600
-SCHEMA_BYTES = 8192
+SCHEMA_BYTES = 32 * 1024
 NAME_CHARS = 64
 LABEL_CHARS = 40
 SLUG_CHARS = 20
@@ -163,7 +167,8 @@ def snapshot(slug: str, listed: Any) -> tuple[list[dict], list[str]]:
             not_used.append(f"{tool}: its input could not be read.")
             continue
         if size > SCHEMA_BYTES:
-            not_used.append(f"{tool}: its input description is over 8 KB.")
+            not_used.append(f"{tool}: its input description is over "
+                            f"{SCHEMA_BYTES // 1024} KB.")
             continue
         description = raw.get("description")
         description = " ".join(description.split()) if isinstance(description, str) else ""
