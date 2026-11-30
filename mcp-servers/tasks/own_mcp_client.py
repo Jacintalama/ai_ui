@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import urllib.parse
 from collections import OrderedDict
@@ -55,6 +56,30 @@ _SESSIONS: "OrderedDict[tuple[str, str], tuple[str, float]]" = OrderedDict()
 
 class Refused(Exception):
     """Something the person should be told, in words they can act on."""
+
+
+class LoginNeeded(Refused):
+    """The server answered 401: the token is missing, wrong or expired.
+
+    Its own kind so the sign-in code can refresh a login or offer Sign in,
+    while every other caller still just sees the sentence. Carries the
+    ``resource_metadata`` address from ``WWW-Authenticate`` ("" when the
+    server named none); it is never put in the sentence.
+    """
+
+    def __init__(self, message: str, resource_metadata: str = ""):
+        super().__init__(message)
+        self.resource_metadata = resource_metadata
+
+
+_RESOURCE_METADATA = re.compile(r'resource_metadata\s*=\s*"([^"]+)"', re.I)
+
+
+def _login_needed(label: str, headers) -> LoginNeeded:
+    found = _RESOURCE_METADATA.search((headers or {}).get("www-authenticate", "") or "")
+    return LoginNeeded(f"Your {label} server did not accept the token. "
+                       f"Check it and save the server again.",
+                       found.group(1) if found else "")
 
 
 # --- sessions --------------------------------------------------------------
@@ -209,7 +234,9 @@ async def _initialize(http, url, token, label, timeout) -> str:
                "params": {"protocolVersion": PROTOCOL, "capabilities": {},
                           "clientInfo": {"name": "aiui", "version": "1.0"}}}
     response = await _post(http, url, token, None, payload, label, timeout)
-    if response.status_code == 401 or response.status_code == 403:
+    if response.status_code == 401:
+        raise _login_needed(label, response.headers)
+    if response.status_code == 403:
         raise Refused(f"Your {label} server did not accept the token. "
                       f"Check it and save the server again.")
     if response.status_code not in (200, 201):
@@ -273,6 +300,10 @@ async def _exchange(url: str, token: str, method: str, params: dict | None,
                 if key is not None:
                     forget(key)
                 continue
+            if response.status_code == 401:
+                # A tool call is not repeated here: the sign-in wrapper
+                # refreshes the login first, then tries once more.
+                raise _login_needed(label, response.headers)
             if response.status_code not in (200, 201):
                 raise _said(label, response.text, token, url)
             message = _parse(response.text)
