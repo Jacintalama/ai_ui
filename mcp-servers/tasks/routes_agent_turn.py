@@ -1994,7 +1994,15 @@ async def _triage_pick(body: ChatIn, text: str) -> dict | None:
         # failure the except below recommends nothing.
         connected = await routes_agents._connected_providers(body.user_email,
                                                              strict=True)
-        return {"picks": list(picks), "connected": set(connected or ()),
+        connected = set(connected or ())
+        # A sign-in to Notion's hosted MCP server is Notion for THIS question
+        # only, so it is not offered again. _connected_providers stays as it
+        # is: the agent form and skills read it as "the built Notion
+        # connector works", and that needs its own token.
+        import routes_own_mcp
+        if await routes_own_mcp.signed_in_to_notion(body.user_email):
+            connected.add("notion")
+        return {"picks": list(picks), "connected": connected,
                 "skills": list(skills), "pool": pool}
     except Exception:                                       # noqa: BLE001
         logger.warning("the triage pick failed; nothing is recommended",

@@ -42,6 +42,10 @@ router = APIRouter(prefix="/own-mcp", tags=["own-mcp"])
 public_router = APIRouter(tags=["own-mcp"])
 
 EXPIRED = "That sign-in expired. Start it again from Connections."
+#: Notion's hosted MCP server. Signing in to it is what the Notion card's
+#: one-click does when this deployment has no Notion app of its own.
+NOTION_MCP = "https://mcp.notion.com/mcp"
+NOTION_HOST = "mcp.notion.com"
 CANCELLED = "Sign-in was cancelled."
 
 
@@ -366,3 +370,13 @@ async def sign_in_callback(code: str = "", state: str = "", iss: str = "",
     await _remember(email)
     logger.info("own mcp sign-in: %s for %s (%d tools)", server_id, email, len(used))
     return _oauth_done(True, f"Signed in to {label}.")
+
+
+async def signed_in_to_notion(email: str) -> bool:
+    """True when this person has a working sign-in to Notion's hosted server.
+    False on any read error: a wrong "connected" is the misleading answer."""
+    try:
+        return NOTION_HOST in await store.signed_in_hosts(email)
+    except Exception as err:                                # noqa: BLE001
+        logger.info("own mcp: could not read sign-ins (%s)", type(err).__name__)
+        return False
