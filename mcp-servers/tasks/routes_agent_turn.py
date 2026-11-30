@@ -1953,6 +1953,34 @@ def _triage_on() -> bool:
     return os.environ.get("MAIN_CHAT_TRIAGE", "1").strip() != "0"
 
 
+#: Tools through which a turn reaches, or talks about, apps beyond the ones
+#: it was picked for: the shared tool server (every app's tools, n8n's
+#: included, whether connected or not), Automations and Skills. A turn with
+#: one of these, or with a triage brief, is told what is connected
+#: (app_triage.connected_line); "every 8am read my email" with Gmail
+#: connected keeps exactly the input it had.
+_SEES_OTHER_APPS = frozenset({"server:mcp-proxy", "automations", "skills"})
+
+
+async def _connected_now(email: str, triage: dict | None) -> set | None:
+    """The providers `email` has connected, for the assistant's brief; None
+    when they could not be read. Never raises.
+
+    The triage's set is only a reading when it picked an app or a skill:
+    with nothing picked it returns an empty set WITHOUT reading, and that
+    must not be told to the model as "nothing connected"."""
+    if triage and (triage.get("picks") or triage.get("skills")):
+        return set(triage.get("connected") or ())
+    try:
+        import routes_agents                   # it imports this module
+        return set(await routes_agents._connected_providers(email,
+                                                            strict=True))
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not read what this person has connected; the "
+                       "brief says nothing about it", exc_info=True)
+        return None
+
+
 async def _triage_pick(body: ChatIn, text: str) -> dict | None:
     """The triage agent (Lukas, 2026-11-12): which apps fit this message,
     connected or not, as {"picks": [(app id, score)], "connected": {provider
@@ -2255,7 +2283,11 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
         if reading:
             agent_progress.say(reading)
         graph = await agent_graph.graph_block(body.user_email, text)
-        for block in (app_triage.brief(plan), facts):
+        connected = ""
+        if plan or set(picked) & _SEES_OTHER_APPS:
+            connected = app_triage.connected_line(
+                await _connected_now(body.user_email, triage))
+        for block in (app_triage.brief(plan), facts, connected):
             if block:
                 graph = (str(graph or "") + "\n\n" + block).strip()
         turn = await _turn_for(

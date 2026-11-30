@@ -414,8 +414,14 @@ Connect buttons under the answer. Two rules worth knowing:
   Connect button (the deploy reads that same credential, PR #235) but not its
   "cannot deploy" limit, which live sat under "choose Deploy to your Vercel
   account" (`app_triage.DEPLOYS_WITH`).
-- **A timer job is the platform's**: with `schedules` picked, n8n and Zapier
-  are dropped unless named ("every 8am read my email" is schedules + Gmail).
+- **A timer job is the platform's**: with `schedules` picked, or the words
+  saying a repeating time ("each morning", `app_triage.on_a_timer`,
+  2026-11-30), n8n and Zapier are dropped unless named ("every 8am read my
+  email" is schedules + Gmail), and Cron Jobs is recommended in their place.
+- **The assistant is told what is connected (2026-11-30)**: a turn with the
+  shared tool server, Automations, Skills or a triage brief gets
+  `app_triage.connected_line` from a strict read. Without it a follow-up
+  said "your n8n is connected" from the tools it could see.
 - **Only an app NOT connected changes anything**, and it is offered once per
   conversation (`app_triage.already_offered`): with context, "thanks!" after
   a recommendation scored the same app 0.94.

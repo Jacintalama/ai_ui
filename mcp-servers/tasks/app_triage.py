@@ -529,6 +529,23 @@ def _named(app: App, text: str) -> bool:
     return app.label.lower() in str(text or "").lower()
 
 
+#: A repeating time in the person's own words: "each morning", "every day at
+#: 8am", "every Monday", "every 2 hours", "daily at 6pm". Not "every time
+#: someone ...", which is something arriving, nor "my weekly review".
+_TIMER_WORDS = re.compile(
+    r"\b(?:every|each)\s+(?:single\s+)?(?:"
+    r"morning|afternoon|evening|night|day|weekday|weekend|week|month|hour"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+    r"|\d+\s*(?:minutes?|mins?|hours?|days?|weeks?|am|pm)"
+    r")s?\b"
+    r"|\b(?:daily|weekly|hourly|nightly|monthly)\s+at\b", re.I)
+
+
+def on_a_timer(text) -> bool:
+    """True when the message asks for something on a repeating time."""
+    return bool(_TIMER_WORDS.search(str(text or "")))
+
+
 def plan(picks, connected, tools, text: str = "", skills=None,
          pool=None) -> dict:
     """What the assistant is told and the buttons are drawn from.
@@ -545,13 +562,21 @@ def plan(picks, connected, tools, text: str = "", skills=None,
     0.96 and Zapier 0.90 beside Gmail 0.92, while the tool pick chose
     schedules. So with schedules picked, n8n and Zapier are dropped unless
     the person named one of them.
+
+    The words count too (2026-11-30): "make an agent that reads my calendar
+    each morning" picked n8n 0.91 and no schedules, and was offered n8n or
+    Zapier. When a timer drops n8n or Zapier, Cron Jobs is recommended in
+    their place.
     """
-    timer = TIMER_TOOL in (tools or [])
+    timer = TIMER_TOOL in (tools or []) or on_a_timer(text)
     ranked = sorted(((str(i), float(s)) for i, s in picks or []
                      if str(i) in APPS), key=lambda p: -p[1])
+    dropped = False
     if timer:
-        ranked = [(i, s) for i, s in ranked
-                  if APPS[i].group != AUTOMATION_GROUP or _named(APPS[i], text)]
+        kept = [(i, s) for i, s in ranked
+                if APPS[i].group != AUTOMATION_GROUP or _named(APPS[i], text)]
+        dropped = len(kept) < len(ranked)
+        ranked = kept
     have = set(connected or ())
     jev = dict(ranked)
     chosen = []
@@ -604,9 +629,11 @@ def plan(picks, connected, tools, text: str = "", skills=None,
     # on a timer either, which Automations does not do, nor while the
     # assistant is making the automation itself (review 2026-11-24).
     if any(i in have or _named(APPS[i], text) for i in choice) \
-            or TIMER_TOOL in (tools or []) \
+            or timer \
             or PLATFORM["automations"].tool in (tools or []):
         choice = []
+    if dropped and "cron_jobs" not in plat_ids:
+        plat_ids.append("cron_jobs")
     if choice:
         choice.append("automations")
         if "automations" not in plat_ids:
@@ -705,6 +732,28 @@ def carried_skill(name, pool) -> dict | None:
 def _skill_app_label(need: str) -> str:
     import skill_fit
     return skill_fit.LABELS.get(need, need)
+
+
+def connected_line(connected) -> str:
+    """What this person has connected in AIUI, as one line for the brief;
+    "" when it is not known (None), never a guess either way.
+
+    Live 2026-11-27 and replayed 2026-11-30: on a follow-up with no app
+    picked the brief named no apps, and the answer said "Your n8n is
+    connected" and "HubSpot and ClickUp are connected" from the tools it
+    could see and old memories. Only Gmail, Calendar and Drive were."""
+    if connected is None:
+        return ""
+    names = sorted(APPS[c].label if c in APPS else str(c)
+                   for c in set(connected))
+    if not names:
+        return ("No app is connected in AIUI right now, whatever past chats "
+                "or the tools you can see suggest; never say one is.")
+    said = (names[0] if len(names) == 1
+            else ", ".join(names[:-1]) + " and " + names[-1])
+    return ("Apps connected in AIUI right now: %s. No other app is connected, "
+            "whatever past chats or the tools you can see suggest; never say "
+            "one is." % said)
 
 
 def needs_assistant(p) -> bool:
