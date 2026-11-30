@@ -27,6 +27,7 @@ from pydantic import BaseModel
 import host_guard
 import own_mcp
 import own_mcp_client
+import own_mcp_login
 import own_mcp_store as store
 from auth import CurrentUser, current_user
 
@@ -151,8 +152,8 @@ async def refresh_server(server_id: str, user: CurrentUser = Depends(current_use
     if not row or not secrets:
         raise HTTPException(404, "Server not found")
     try:
-        used, not_used = await _list(secrets["url"], secrets["token"], row["label"],
-                                     row["slug"], key=(user.email, server_id))
+        listed = await own_mcp_login.list_tools(user.email, row, secrets)
+        used, not_used = own_mcp.snapshot(row["slug"], listed)
     except own_mcp_client.Refused as e:
         await store.record_check(user.email, server_id, False)
         fresh = next((r for r in await _remember(user.email) if r["id"] == server_id), row)
@@ -233,9 +234,8 @@ async def own_call(body: CallIn,
                     row["id"], email)
         return {"result": said, "failed": True}
     try:
-        result = await own_mcp_client.call((email, row["id"]), secrets["url"],
-                                           secrets["token"], tool["tool"],
-                                           body.arguments, row["label"])
+        result = await own_mcp_login.call(email, row, secrets, tool["tool"],
+                                          body.arguments)
     except own_mcp_client.Refused as e:
         await store.record_check(email, row["id"], False)
         return {"result": str(e), "failed": True}
