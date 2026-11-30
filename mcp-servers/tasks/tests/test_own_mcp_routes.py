@@ -55,15 +55,39 @@ class FakeStore:
         import json
         return json.loads(crypto_utils.decrypt(r["secrets_encrypted"]))
 
-    async def add(self, email, slug, label, host, url, token, tools):
+    async def add(self, email, slug, label, host, url, token, tools, *,
+                  auth="token", secrets=None):
         import json
         sid = str(uuid.uuid4())
         self.rows[sid] = {"id": sid, "email": email, "slug": slug, "label": label,
                           "host": host, "tools": tools, "check_ok": True, "fails": 0,
-                          "checked_at": None,
+                          "checked_at": None, "auth": auth, "login_ok": True,
                           "secrets_encrypted": crypto_utils.encrypt(
-                              json.dumps({"url": url, "token": token}))}
+                              json.dumps(secrets or {"url": url, "token": token}))}
         return sid
+
+    async def set_secrets(self, email, server_id, values):
+        import json
+        r = self.rows.get(server_id)
+        if not r or r["email"] != email:
+            return False
+        r["secrets_encrypted"] = crypto_utils.encrypt(json.dumps(values))
+        return True
+
+    async def set_login(self, email, server_id, ok):
+        r = self.rows.get(server_id)
+        if r and r["email"] == email:
+            r["login_ok"] = bool(ok)
+
+    async def signed_in_hosts(self, email):
+        return {r["host"] for r in self.rows.values() if r["email"] == email
+                and r.get("auth") == "oauth" and r.get("login_ok")}
+
+    async def find_by_url(self, email, url):
+        for sid, r in self.rows.items():
+            if r["email"] == email and (await self.secrets_of(email, sid))["url"] == url:
+                return self._public(r)
+        return None
 
     async def set_tools(self, email, server_id, tools):
         r = self.rows.get(server_id)
@@ -98,7 +122,8 @@ class FakeStore:
 def env(monkeypatch):
     store = FakeStore()
     for name in ("list_for", "all_rows", "by_slug", "secrets_of", "add",
-                 "set_tools", "record_check", "remove"):
+                 "set_tools", "record_check", "remove", "set_secrets",
+                 "set_login", "signed_in_hosts", "find_by_url"):
         monkeypatch.setattr(R.store, name, getattr(store, name))
     seen = {"list": [], "call": []}
 
