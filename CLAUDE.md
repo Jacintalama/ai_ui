@@ -282,6 +282,23 @@ Discord. Design `docs/superpowers/specs/2026-11-26-own-mcp-servers-design.md`.
 - The main chat follows the person's account approval setting, so on "Full
   access" an own write runs there without asking. That is the setting, not a
   gap; an agent on Ask asks.
+- **Sign in (2026-11-30)**: a server that answers 401 with OAuth metadata
+  (Notion's hosted `https://mcp.notion.com/mcp` first) gets **Sign in**
+  instead of a token. `own_mcp_oauth.py` does discovery, registration (ONE
+  per authorization server, shared, `tasks.own_mcp_clients`, migration 076),
+  PKCE and the exchanges; every learned address passes `host_guard` first.
+  The callback is public at `/connect/own-mcp/callback`, included BEFORE the
+  connections public router; the person comes ONLY from the state.
+  `own_mcp_login.py` sits between every caller and the client: refresh
+  before expiry and once on a 401, a rotated refresh token saved before the
+  call goes on, one lock per server; `invalid_grant` sets `login_ok=false`
+  (its own flag: a good tools/list must not revive an ended login).
+- **Notion**: with no `NOTION_CLIENT_ID`, the Notion card's one-click and
+  the chat's Connect Notion open this sign-in, and `/api/tasks/connections`
+  reports Notion `connected`, `via: "mcp"`. Only TRIAGE counts it as Notion;
+  `routes_agents._connected_providers` does not (the built read-only Notion
+  tools still need their token). Disconnect removes the sign-in too.
+  `OWN_MCP_OAUTH=0` hides the sign-in; rows already signed in keep working.
 
 ### The main chat (2026-10-26)
 Everyone lands on **Auto (Free)** (`auto_router_pipe.py`, id `auto_router.auto`,
