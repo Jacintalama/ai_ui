@@ -114,3 +114,27 @@ async def test_a_tool_that_became_a_write_is_no_longer_remembered_as_a_read(worl
     monkeypatch.setattr(own_mcp_store, "list_for", AsyncMock(return_value=fresh))
     await S.sweep_own(now=NOW)
     assert own_mcp.read_only("a@x.com", "own-acme_list_items") is False
+
+
+# --- a server the person signed in to (2026-11-30) ---------------------------
+
+async def test_the_sweep_goes_through_the_login_wrapper(world, monkeypatch):
+    import own_mcp_login
+    used = []
+
+    async def through(email, row, secrets):
+        used.append((email, row["id"]))
+        return {"tools": [{"name": "t2"}]}
+    monkeypatch.setattr(own_mcp_login, "list_tools", through)
+    await S.sweep_own(now=NOW)
+    assert ("a@x.com", "s1") in used
+
+
+async def test_an_ended_login_stays_ended_after_the_sweep(world, monkeypatch):
+    rows = [dict(_row("s1"), auth="oauth", login_ok=False)]
+    monkeypatch.setattr(own_mcp_store, "all_rows", AsyncMock(return_value=rows))
+    set_login = AsyncMock()
+    monkeypatch.setattr(own_mcp_store, "set_login", set_login, raising=False)
+    await S.sweep_own(now=NOW)
+    assert world["set"] == [] and world["listed"] == []
+    assert all(call.args[2] is False for call in set_login.call_args_list)

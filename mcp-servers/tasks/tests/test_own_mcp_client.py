@@ -287,3 +287,47 @@ async def test_a_tool_call_is_never_sent_twice_after_a_409():
 async def test_an_address_httpx_cannot_read_is_a_sentence():
     with pytest.raises(client.Refused):
         await client.list_tools("https://mcp.example.com:abc/mcp", TOKEN, label="Acme")
+
+
+# --- a server that asks the person to sign in (2026-11-30) -------------------
+
+META = "https://mcp.example.com/.well-known/oauth-protected-resource/k/abc123/mcp"
+
+
+def _asks_to_sign_in(request):
+    return httpx.Response(401, text="unauthorized", headers={
+        "www-authenticate": f'Bearer realm="x", resource_metadata="{META}"'})
+
+
+@respx.mock
+async def test_a_401_on_initialize_is_login_needed_with_the_metadata_url():
+    respx.post(URL).mock(side_effect=_asks_to_sign_in)
+    with pytest.raises(client.LoginNeeded) as caught:
+        await client.list_tools(URL, "", label="Acme")
+    assert caught.value.resource_metadata == META
+    assert isinstance(caught.value, client.Refused)
+    assert META not in str(caught.value)
+
+
+@respx.mock
+async def test_a_401_on_tools_call_is_login_needed_and_not_retried():
+    answer, calls = _server()
+
+    def side(request):
+        if json.loads(request.content).get("method") == "tools/call":
+            calls.append(("tools/call", {}))
+            return _asks_to_sign_in(request)
+        return answer(request)
+    respx.post(URL).mock(side_effect=side)
+    with pytest.raises(client.LoginNeeded):
+        await client.call(KEY, URL, TOKEN, "x", {}, "Acme")
+    assert [m for m, _h in calls].count("tools/call") == 1
+
+
+@respx.mock
+async def test_a_403_is_still_the_token_sentence_and_not_login_needed():
+    respx.post(URL).mock(return_value=httpx.Response(403))
+    with pytest.raises(client.Refused) as caught:
+        await client.list_tools(URL, TOKEN, label="Acme")
+    assert not isinstance(caught.value, client.LoginNeeded)
+    assert "did not accept the token" in str(caught.value)

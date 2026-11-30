@@ -169,6 +169,10 @@ def test_the_description_carries_only_the_fields_it_is_meant_to():
         # vendors echo the request back in their errors and Trello's
         # credential rides in its query string.
         "stuck",
+        # Added deliberately 2026-11-30: "token" or "mcp", which kind of
+        # Notion connection this is (a pasted token, or a sign-in to its
+        # hosted MCP server). A fixed word, never anything stored.
+        "via",
     }, sorted(out)
     assert "secrets_encrypted" not in out
 

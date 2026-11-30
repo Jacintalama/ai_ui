@@ -233,6 +233,7 @@ async def sweep_own(now: Optional[datetime] = None) -> Dict[str, int]:
     keeps the tools it had. Never raises."""
     import own_mcp
     import own_mcp_client
+    import own_mcp_login
     import own_mcp_store
     tally = {"due": 0, "asked": 0, "failed": 0}
     try:
@@ -249,9 +250,10 @@ async def sweep_own(now: Optional[datetime] = None) -> Dict[str, int]:
             if not secrets:
                 continue
             try:
-                listed = await own_mcp_client.list_tools(
-                    secrets["url"], secrets["token"], label=r["label"],
-                    key=(email, sid))
+                # Through the login wrapper: a server the person signed in
+                # to is refreshed here too, so a quiet login does not lapse
+                # unnoticed. An ended one sends nothing and stays ended.
+                listed = await own_mcp_login.list_tools(email, r, secrets)
             except own_mcp_client.Refused:
                 await own_mcp_store.record_check(email, sid, False)
                 tally["asked"] += 1

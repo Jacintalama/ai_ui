@@ -18,6 +18,7 @@ the order on screen is the order of the clock.
 """
 import http.server
 import json
+from datetime import datetime, timedelta, timezone
 import pathlib
 import shutil
 import threading
@@ -29,6 +30,9 @@ playwright_api = pytest.importorskip(
 
 STATIC = pathlib.Path(__file__).resolve().parents[2] / "static"
 
+
+#: Python isoformat with an offset and microseconds, as the server sends.
+RECENT = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
 
 def _run(at, status="completed", ok=True, seconds=12, reason=None):
     return {"at": at, "status": status, "ok": ok, "seconds": seconds,
@@ -84,12 +88,15 @@ ROWS = [
     # and microseconds, not the Z the other rows here use. The first real
     # row in the table reads 2026-11-20 13:41:45.179583+00:00, and a
     # timestamp the page cannot parse costs the mark its time silently.
+    # Three hours before now, not a fixed date: past a week the page shows
+    # a date instead of "ago", and the fixed 2026-11-20 broke this on
+    # 2026-11-28 (PR #305's CI).
     {"id": "5", "name": "one off report", "prompt": "do the thing",
      "cron_expr": "0 6 * * *", "tz": "Asia/Manila", "enabled": True,
      "run_once": True, "delivery_platform": "", "delivery_channel_id": "",
-     "last_run_at": "2026-11-20T13:41:45.179583+00:00",
+     "last_run_at": RECENT,
      "last_run_status": "completed",
-     "runs": [_run("2026-11-20T13:41:45.179583+00:00", seconds=7)]},
+     "runs": [_run(RECENT, seconds=7)]},
 ]
 
 

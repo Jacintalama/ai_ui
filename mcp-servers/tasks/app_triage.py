@@ -297,7 +297,8 @@ _APPS = (
         "search pages and databases, read a page's properties and list a "
         "database's rows",
         ("search", "get_page", "query_database"),
-        cannot="read a page's text, or write or change pages"),
+        cannot="read a page's text, or write or change pages, unless "
+               "you sign in with Notion"),
     App("n8n", "n8n",
         "automation workflows that connect apps and run steps on their own, "
         "when something happens or on a timer",

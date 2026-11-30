@@ -145,12 +145,28 @@ def _oauth_ready(provider_id: str) -> bool:
         return False
 
 
+def _notion_by_mcp() -> bool:
+    """Notion's one-click goes to its hosted MCP server's sign-in when
+    OWN_MCP_OAUTH is on (it needs no Notion app). Never raises."""
+    try:
+        import own_mcp_oauth
+        return own_mcp_oauth.ENABLED()
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def _describe(provider: C.Provider, stored: dict,
-              stuck: dict = None) -> dict:
-    """Everything the card needs, and nothing that could be a secret."""
+              stuck: dict = None, mcp_hosts=frozenset()) -> dict:
+    """Everything the card needs, and nothing that could be a secret.
+
+    ``mcp_hosts`` are the own MCP servers this person is signed in to: a
+    sign-in to Notion's hosted server is Notion connected, so the chat's
+    Connect button, "Connect, then carry on" and the card all agree."""
     hit = stored.get(provider.id)
     walled = (stuck or {}).get(provider.id)
-    return {
+    notion = provider.id == "notion"
+    by_mcp = notion and "mcp.notion.com" in (mcp_hosts or ())
+    card = {
         "provider": provider.id,
         "label": provider.label,
         # Stays TRUE for a rejected credential. Three states, not two:
@@ -158,18 +174,19 @@ def _describe(provider: C.Provider, stored: dict,
         # button rather than a fresh setup. Other code reads this to decide
         # which skills a person can use at all, and a dead GitHub token is
         # still a GitHub connection for that question.
-        "connected": bool(hit),
+        "connected": bool(hit) or by_mcp,
         # Only ever true when a vendor actually said no. `is False` rather
         # than `not ...` on purpose: None is "nobody has used it yet", and
         # silence is not evidence.
         "needs_reconnect": (hit or {}).get("check_ok") is False,
         "checked_at": (hit or {}).get("checked_at"),
-        "account_label": (hit or {}).get("account_label"),
+        "account_label": ((hit or {}).get("account_label") if hit
+                          else "Signed in with Notion" if by_mcp else None),
         "connected_at": (hit or {}).get("updated_at"),
         "where": provider.where,
         # Whether this deployment can offer click-and-approve. False keeps the
         # paste-a-token form, which is what every provider has today.
-        "oauth": _oauth_ready(provider.id),
+        "oauth": _oauth_ready(provider.id) or (notion and _notion_by_mcp()),
         "fields": [{"name": f.name, "label": f.label, "secret": f.secret,
                     "placeholder": f.placeholder} for f in provider.fields],
         # Started again and again and never came back. Measured
@@ -180,6 +197,9 @@ def _describe(provider: C.Provider, stored: dict,
         "stuck": CA.stuck_line(provider.label, walled)
                  if walled else "",
     }
+    if hit or by_mcp:
+        card["via"] = "token" if hit else "mcp"
+    return card
 
 
 @router.get("")
@@ -207,7 +227,14 @@ async def list_connections(user: CurrentUser = Depends(current_user)):
     except Exception as e:                                  # noqa: BLE001
         logger.warning("connections: could not read attempts (%s)",
                        type(e).__name__)
-    return {"connections": [_describe(p, stored, stuck)
+    hosts = set()
+    try:
+        import own_mcp_store
+        hosts = await own_mcp_store.signed_in_hosts(user.email)
+    except Exception as e:                                  # noqa: BLE001
+        logger.warning("connections: could not read sign-ins (%s)",
+                       type(e).__name__)
+    return {"connections": [_describe(p, stored, stuck, hosts)
                             for p in C.PROVIDERS.values()]}
 
 
@@ -312,6 +339,14 @@ async def oauth_start(provider_id: str,
         back = (_redirect_uri(provider_id) + "?state="
                 + urllib.parse.quote(state, safe=""))
         return {"url": T.authorize_url(back)}
+
+    # Notion with no app of our own: sign in to its hosted MCP server
+    # instead, which registers itself and can write as well as read.
+    if (provider_id == "notion" and not O.configured(provider_id)
+            and _notion_by_mcp()):
+        import routes_own_mcp
+        return {"url": await routes_own_mcp.sign_in_url(
+            user.email, "Notion", routes_own_mcp.NOTION_MCP)}
 
     if not O.configured(provider_id):
         raise HTTPException(
@@ -1099,6 +1134,19 @@ async def disconnect(provider_id: str,
             "WHERE email = $1 AND provider = $2", user.email, provider_id)
     finally:
         await conn.close()
+    if provider_id == "notion":
+        # Disconnect means disconnected: a sign-in to Notion's hosted server
+        # shows on this card too, so it goes as well.
+        try:
+            import own_mcp_client
+            import own_mcp_store
+            for row in await own_mcp_store.list_for(user.email):
+                if row.get("host") == "mcp.notion.com":
+                    await own_mcp_store.remove(user.email, row["id"])
+                    own_mcp_client.forget((user.email, row["id"]))
+        except Exception as e:                              # noqa: BLE001
+            logger.warning("connections: could not remove the Notion sign-in "
+                           "(%s)", type(e).__name__)
     return {"provider": provider_id, "connected": False}
 
 
