@@ -162,3 +162,25 @@ def test_migration_076_adds_the_table_and_columns():
     assert "ADD COLUMN IF NOT EXISTS auth TEXT NOT NULL DEFAULT 'token'" in text
     assert "ADD COLUMN IF NOT EXISTS login_ok BOOLEAN NOT NULL DEFAULT TRUE" in text
     assert (MIGRATIONS / "rollbacks" / "076_own_mcp_oauth.down.sql").exists()
+
+
+async def test_forget_client_deletes_only_that_client(conn):
+    blob = crypto_utils.encrypt(json.dumps({"client_id": "cid", "client_secret": ""}))
+    conn.answers = [{"redirect_uri": "r", "secrets_encrypted": blob}]
+    await S.forget_client("https://mcp.notion.com", "cid")
+    _, sql, args = conn.sent[1]
+    assert "DELETE FROM tasks.own_mcp_clients" in sql
+    assert args == ("https://mcp.notion.com", blob)
+
+
+async def test_forget_client_keeps_a_newer_registration(conn):
+    blob = crypto_utils.encrypt(json.dumps({"client_id": "newer", "client_secret": ""}))
+    conn.answers = [{"redirect_uri": "r", "secrets_encrypted": blob}]
+    await S.forget_client("https://mcp.notion.com", "cid")
+    assert not any("DELETE" in sql for _, sql, _a in conn.sent)
+
+
+async def test_set_auth_sets_the_kind_for_that_person(conn):
+    await S.set_auth("A@x.com", "id1", "oauth")
+    _, sql, args = conn.sent[0]
+    assert "auth = $3" in sql and args == ("a@x.com", "id1", "oauth")

@@ -346,28 +346,37 @@ async def sign_in_callback(code: str = "", state: str = "", iss: str = "",
                **{k: pending.get(k, "") for k in (
                    "issuer", "token_endpoint", "resource", "client_id",
                    "client_secret", "auth_method")}}
-    rows = await store.list_for(email)
-    existing = await store.find_by_url(email, url)
-    slug = (existing["slug"] if existing
-            else own_mcp.slug_for(label, {r["slug"] for r in rows}))
-    used, _not_used = own_mcp.snapshot(slug, listed)
-    if not used:
-        return _oauth_done(False, f"Your {label} server answered, but offers no "
-                                  f"tools I can use, so it was not saved.")
-    if existing:
-        await store.set_secrets(email, existing["id"], secrets)
-        await store.set_tools(email, existing["id"], used)
-        await store.set_login(email, existing["id"], True)
-        own_mcp_client.forget((email, existing["id"]))
-        server_id = existing["id"]
-    else:
-        if len(rows) >= own_mcp.MAX_SERVERS:
-            return _oauth_done(False, f"You can add up to {own_mcp.MAX_SERVERS} of "
-                                      f"your own servers. Remove one to add another.")
-        host = urllib.parse.urlsplit(url).hostname or ""
-        server_id = await store.add(email, slug, label, host, url, tokens["token"],
-                                    used, auth="oauth", secrets=secrets)
-    await _remember(email)
+    try:
+        rows = await store.list_for(email)
+        existing = await store.find_by_url(email, url)
+        slug = (existing["slug"] if existing
+                else own_mcp.slug_for(label, {r["slug"] for r in rows}))
+        used, _not_used = own_mcp.snapshot(slug, listed)
+        if not used:
+            return _oauth_done(False, f"Your {label} server answered, but offers "
+                                      f"no tools I can use, so it was not saved.")
+        if existing:
+            await store.set_secrets(email, existing["id"], secrets)
+            await store.set_auth(email, existing["id"], "oauth")
+            await store.set_tools(email, existing["id"], used)
+            await store.set_login(email, existing["id"], True)
+            own_mcp_client.forget((email, existing["id"]))
+            server_id = existing["id"]
+        else:
+            if len(rows) >= own_mcp.MAX_SERVERS:
+                return _oauth_done(False, f"You can add up to {own_mcp.MAX_SERVERS} "
+                                          f"of your own servers. Remove one to add "
+                                          f"another.")
+            host = urllib.parse.urlsplit(url).hostname or ""
+            server_id = await store.add(email, slug, label, host, url,
+                                        tokens["token"], used, auth="oauth",
+                                        secrets=secrets)
+        await _remember(email)
+    except Exception as err:                                # noqa: BLE001
+        logger.warning("own mcp sign-in: could not save for %s (%s)", email,
+                       type(err).__name__)
+        return _oauth_done(False, f"Your {label} sign-in worked but could not be "
+                                  f"saved. Try again from Connections.")
     logger.info("own mcp sign-in: %s for %s (%d tools)", server_id, email, len(used))
     return _oauth_done(True, f"Signed in to {label}.")
 

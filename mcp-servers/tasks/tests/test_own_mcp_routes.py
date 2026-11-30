@@ -74,6 +74,11 @@ class FakeStore:
         r["secrets_encrypted"] = crypto_utils.encrypt(json.dumps(values))
         return True
 
+    async def set_auth(self, email, server_id, auth):
+        r = self.rows.get(server_id)
+        if r and r["email"] == email:
+            r["auth"] = auth
+
     async def set_login(self, email, server_id, ok):
         r = self.rows.get(server_id)
         if r and r["email"] == email:
@@ -123,7 +128,7 @@ def env(monkeypatch):
     store = FakeStore()
     for name in ("list_for", "all_rows", "by_slug", "secrets_of", "add",
                  "set_tools", "record_check", "remove", "set_secrets",
-                 "set_login", "signed_in_hosts", "find_by_url"):
+                 "set_login", "signed_in_hosts", "find_by_url", "set_auth"):
         monkeypatch.setattr(R.store, name, getattr(store, name))
     seen = {"list": [], "call": []}
 

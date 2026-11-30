@@ -298,3 +298,43 @@ async def test_refresh_invalid_grant_is_login_ended():
         await A.refresh(SECRETS, "Notion")
     assert str(caught.value) == ("Your Notion login has ended. Sign in again "
                                  "from Connections.")
+
+
+# --- review fixes (2026-11-30) ---------------------------------------------------
+
+@respx.mock
+async def test_metadata_for_another_resource_is_refused():
+    """RFC 9728 3.3: a server whose metadata names another server as the
+    resource would get that server's token sent to it."""
+    evil = "https://evil.example/mcp"
+    respx.get("https://evil.example/.well-known/oauth-protected-resource/mcp").mock(
+        return_value=httpx.Response(200, json={"resource": URL,
+                                               "authorization_servers": [ISSUER]}))
+    respx.get(ASM).mock(return_value=httpx.Response(200, json=_asm()))
+    with pytest.raises(A.NoSignIn):
+        await A.discover(evil, "Evil")
+
+
+@respx.mock
+async def test_a_trailing_slash_on_the_resource_is_the_same_server():
+    respx.get(PRM_PATH).mock(return_value=httpx.Response(200, json={
+        "resource": URL + "/", "authorization_servers": [ISSUER]}))
+    respx.get(ASM).mock(return_value=httpx.Response(200, json=_asm()))
+    server = await A.discover(URL, "Notion", resource_metadata=PRM_PATH)
+    assert server.resource == URL
+
+
+@respx.mock
+async def test_a_dead_client_is_dropped_so_the_next_sign_in_registers(env, monkeypatch):
+    dropped = []
+
+    async def forget_client(issuer, client_id):
+        dropped.append((issuer, client_id))
+    monkeypatch.setattr(A.store, "forget_client", forget_client, raising=False)
+    respx.post(TOKEN_URL).mock(return_value=httpx.Response(401, json={
+        "error": "invalid_client"}))
+    with pytest.raises(A.LoginEnded):
+        await A.refresh(SECRETS, "Notion")
+    with pytest.raises(A.own_mcp_client.Refused):
+        await A.exchange(PENDING, "C", "V")
+    assert dropped == [(ISSUER, "cid"), (ISSUER, "cid")]

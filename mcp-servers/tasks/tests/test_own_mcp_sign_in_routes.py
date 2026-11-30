@@ -202,3 +202,24 @@ def test_the_real_callback_path_reaches_this_handler():
     theirs = src.index("app.include_router(connect_public_router)")
     assert ours < theirs
     assert src.count("app.include_router(own_mcp_public_router)") == 1
+
+
+def test_signing_in_over_a_token_row_makes_it_a_sign_in(signin):
+    c, store, seen = signin
+    c.post("/own-mcp/servers", headers=ME,
+           json={"label": "Notion", "url": NOTION, "token": "pasted"})
+    row = next(iter(store.rows.values()))
+    assert row["auth"] == "token"
+    _back(c, code="C1", state=_state())
+    assert len(store.rows) == 1 and row["auth"] == "oauth"
+
+
+def test_a_database_blip_after_the_exchange_is_a_sentence(signin, monkeypatch):
+    c, store, seen = signin
+
+    async def down(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(R.store, "find_by_url", down)
+    r = _back(c, code="C1", state=_state())
+    assert r.status_code == 200 and "aiuiOauth" in r.text
+    assert "could not be saved" in r.text

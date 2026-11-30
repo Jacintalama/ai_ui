@@ -157,6 +157,19 @@ def _well_known(url: str, name: str) -> list[str]:
     return out
 
 
+def _same_resource(named: Any, url: str) -> bool:
+    """Whether metadata's ``resource`` is the server at url (scheme, host,
+    port and path; a trailing slash and the case of the host ignored)."""
+    if not isinstance(named, str):
+        return False
+    try:
+        a, b = urllib.parse.urlsplit(named), urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return ((a.scheme.lower(), (a.netloc or "").lower(), a.path.rstrip("/"))
+            == (b.scheme.lower(), (b.netloc or "").lower(), b.path.rstrip("/")))
+
+
 async def discover(url: str, label: str, resource_metadata: str = "") -> Server:
     """Everything needed to sign in to the server at url. Raises NoSignIn."""
     try:
@@ -210,7 +223,13 @@ async def _discover(url: str, label: str, resource_metadata: str) -> Server:
     if not _https(authorize) or not await _safe(token) or not await _safe(register):
         raise NoSignIn(f"Your {label} server's sign-in points somewhere I "
                        f"cannot use, so I stopped.")
-    resource = prm.get("resource") if _https(prm.get("resource")) else url
+    # RFC 9728 3.3: metadata naming another server as the resource would
+    # have that server's token sent here. The resource is always this server.
+    named = prm.get("resource")
+    if named is not None and _same_resource(named, url) is False:
+        raise NoSignIn(f"Your {label} server's sign-in is for a different "
+                       f"server, so I stopped.")
+    resource = url
     scopes = [s for s in prm.get("scopes_supported") or [] if isinstance(s, str)]
     return Server(issuer=issuer, authorize_endpoint=authorize, token_endpoint=token,
                   registration_endpoint=register, auth_method=auth_method,
@@ -294,6 +313,24 @@ def _tokens(doc: dict, old_refresh: str = "") -> dict:
             "expires_at": expires_at}
 
 
+DEAD_CLIENT = ("invalid_client", "unauthorized_client")
+
+
+async def _drop_dead_client(values: dict, doc: Any) -> None:
+    """The server no longer knows our registration: forget the shared one,
+    so the next sign-in registers again instead of failing for everybody.
+    Only that client id, so a newer registration is never thrown away."""
+    if not isinstance(doc, dict) or doc.get("error") not in DEAD_CLIENT:
+        return
+    try:
+        await store.forget_client(values.get("issuer", ""), values.get("client_id", ""))
+        logger.info("own mcp: dropped a registration %s no longer accepts",
+                    values.get("issuer"))
+    except Exception as err:                                # noqa: BLE001
+        logger.warning("own mcp: could not drop a dead registration (%s)",
+                       type(err).__name__)
+
+
 def _with_client(data: dict, values: dict) -> dict:
     if values.get("client_secret") and values.get("auth_method") == "client_secret_post":
         data["client_secret"] = values["client_secret"]
@@ -313,6 +350,7 @@ async def exchange(pending: dict, code: str, verifier: str) -> dict:
     if status != 200 or not isinstance(doc, dict) or not doc.get("access_token"):
         logger.info("own mcp: %s refused a code exchange (%s)", pending.get("issuer"),
                     status)
+        await _drop_dead_client(pending, doc)
         raise own_mcp_client.Refused(f"{label} did not accept the sign-in. "
                                      f"Start it again from Connections.")
     return _tokens(doc)
@@ -334,6 +372,7 @@ async def refresh(secrets: dict, label: str) -> dict:
         return _tokens(doc, secrets["refresh_token"])
     if (isinstance(doc, dict) and doc.get("error") in ("invalid_grant", "invalid_client",
                                                        "unauthorized_client")):
+        await _drop_dead_client(secrets, doc)
         raise LoginEnded(ended(label))
     raise own_mcp_client.Refused(f"Your {label} server's sign-in did not answer. "
                                  f"Try again in a minute.")

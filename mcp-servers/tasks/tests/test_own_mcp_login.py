@@ -136,3 +136,13 @@ async def test_an_ended_login_sends_nothing(world):
         await L.list_tools(EMAIL, _row(login_ok=False), _secrets())
     assert "login has ended" in str(caught.value)
     assert world["order"] == [] and world["refreshes"] == 0
+
+
+async def test_a_second_401_after_a_refresh_says_sign_in_again(world):
+    world["stored"] = _secrets()
+    world["answers"] = [own_mcp_client.LoginNeeded("save the server again"),
+                        own_mcp_client.LoginNeeded("save the server again")]
+    with pytest.raises(own_mcp_client.Refused) as caught:
+        await L.call(EMAIL, _row(), _secrets(), "search", {})
+    assert str(caught.value) == ("Your Notion login has ended. Sign in again "
+                                 "from Connections.")

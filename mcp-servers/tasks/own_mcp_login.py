@@ -76,7 +76,12 @@ async def _run(email: str, row: dict, secrets: dict,
         return await send(secrets["token"])
     except own_mcp_client.LoginNeeded:
         secrets = await _refresh(email, row, secrets)
+    try:
         return await send(secrets["token"])
+    except own_mcp_client.LoginNeeded:
+        # Refused even with a fresh token: the token sentence would say
+        # "save the server again", which a sign-in row cannot do.
+        raise own_mcp_client.Refused(own_mcp_oauth.ended(row["label"])) from None
 
 
 async def list_tools(email: str, row: dict, secrets: dict) -> dict:

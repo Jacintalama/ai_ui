@@ -267,3 +267,37 @@ async def save_client(issuer: str, redirect_uri: str, values: dict) -> dict:
     return _client(record) or {"redirect_uri": redirect_uri,
                                "client_id": values.get("client_id", ""),
                                "client_secret": values.get("client_secret", "")}
+
+
+async def forget_client(issuer: str, client_id: str) -> None:
+    """Drop a registration the server no longer accepts. Only that client
+    id: a registration made since by another sign-in stays."""
+    if not issuer or not client_id:
+        return
+    conn = await _connect()
+    try:
+        record = await conn.fetchrow(
+            "SELECT redirect_uri, secrets_encrypted FROM tasks.own_mcp_clients "
+            "WHERE issuer = $1", issuer)
+        known = _client(record)
+        if known and known["client_id"] == client_id:
+            # By the exact blob read, so a registration written in between
+            # is not the one deleted.
+            await conn.execute(
+                "DELETE FROM tasks.own_mcp_clients WHERE issuer = $1 "
+                "AND secrets_encrypted = $2", issuer, record["secrets_encrypted"])
+    finally:
+        await conn.close()
+
+
+async def set_auth(email: str, server_id: str, auth: str) -> None:
+    """'token' or 'oauth': a sign-in over a row saved with a token makes it
+    a sign-in, so it is refreshed and counted as signed in."""
+    conn = await _connect()
+    try:
+        await conn.execute(
+            "UPDATE tasks.own_mcp_servers SET auth = $3 "
+            "WHERE email = $1 AND id::text = $2", _norm(email), server_id,
+            "oauth" if auth == "oauth" else "token")
+    finally:
+        await conn.close()
