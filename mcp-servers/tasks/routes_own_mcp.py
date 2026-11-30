@@ -28,12 +28,21 @@ import host_guard
 import own_mcp
 import own_mcp_client
 import own_mcp_login
+import own_mcp_oauth
 import own_mcp_store as store
 from auth import CurrentUser, current_user
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/own-mcp", tags=["own-mcp"])
+#: The sign-in callback, public: Notion sends the browser back with no
+#: session we can trust. Included in main.py BEFORE the connections public
+#: router, whose /connect/{provider}/callback would read "own-mcp" as a
+#: provider.
+public_router = APIRouter(tags=["own-mcp"])
+
+EXPIRED = "That sign-in expired. Start it again from Connections."
+CANCELLED = "Sign-in was cancelled."
 
 
 class ServerIn(BaseModel):
@@ -79,6 +88,8 @@ def _card(row: dict, not_used: list[str] | None = None) -> dict:
         "tools": [t.get("tool") for t in tools],
         "not_used": not_used or [],
         "check_ok": bool(row.get("check_ok", True)),
+        "auth": row.get("auth") or "token",
+        "login_ok": row.get("login_ok") is not False,
         "checked_at": checked.isoformat() if hasattr(checked, "isoformat") else checked,
     }
 
@@ -88,6 +99,21 @@ async def _remember(email: str) -> list[dict]:
     rows = await store.list_for(email)
     own_mcp.remember(email, [t for r in rows for t in r.get("tools") or []])
     return rows
+
+
+async def _asks_to_sign_in(body: ServerIn, e: own_mcp_client.LoginNeeded):
+    """(sentence, whether to offer Sign in) for a server that answered 401.
+
+    With a token, the token is what was refused, so that stays the answer.
+    Without one, the server may be asking for a sign-in we can do."""
+    if body.token.strip() or not own_mcp_oauth.ENABLED():
+        return str(e), False
+    label = body.label.strip()
+    try:
+        await own_mcp_oauth.discover(body.url.strip(), label, e.resource_metadata)
+    except own_mcp_client.Refused as no:
+        return str(no), False
+    return f"Your {label} server asks you to sign in.", True
 
 
 # --- the person's routes ---------------------------------------------------
@@ -107,6 +133,10 @@ async def test_server(body: ServerIn, user: CurrentUser = Depends(current_user))
     try:
         used, not_used = await _list(body.url.strip(), body.token.strip(),
                                      label, own_mcp.slug_for(label, set()) or "x")
+    except own_mcp_client.LoginNeeded as e:
+        said, sign_in = await _asks_to_sign_in(body, e)
+        return ({"ok": False, "sign_in": True, "problem": said} if sign_in
+                else {"ok": False, "problem": said})
     except own_mcp_client.Refused as e:
         return {"ok": False, "problem": str(e)}
     if not used:
@@ -129,6 +159,9 @@ async def add_server(body: ServerIn, user: CurrentUser = Depends(current_user)):
     slug = own_mcp.slug_for(label, {r["slug"] for r in rows})
     try:
         used, not_used = await _list(url, token, label, slug)
+    except own_mcp_client.LoginNeeded as e:
+        said, _sign_in = await _asks_to_sign_in(body, e)
+        raise HTTPException(400, said) from None
     except own_mcp_client.Refused as e:
         raise HTTPException(400, str(e)) from None
     if not used:
@@ -240,3 +273,96 @@ async def own_call(body: CallIn,
         await store.record_check(email, row["id"], False)
         return {"result": str(e), "failed": True}
     return {"result": result}
+
+
+# --- signing in (2026-11-30) ---------------------------------------------------
+
+class SignInIn(BaseModel):
+    label: str = ""
+    url: str = ""
+
+
+async def sign_in_url(email: str, label: str, url: str) -> str:
+    """Where to send this person's browser to sign in to the server at url.
+    Raises HTTPException with a sentence. Also used by the Notion card."""
+    if not own_mcp_oauth.ENABLED():
+        raise HTTPException(503, "One-click sign-in is turned off.")
+    label, url = (label or "").strip(), (url or "").strip()
+    said = await _problem(ServerIn(label=label, url=url))
+    if said:
+        raise HTTPException(400, said)
+    rows = await store.list_for(email)
+    if len(rows) >= own_mcp.MAX_SERVERS and not await store.find_by_url(email, url):
+        raise HTTPException(400, f"You can add up to {own_mcp.MAX_SERVERS} of your "
+                                 f"own servers. Remove one to add another.")
+    try:
+        return await own_mcp_oauth.start(email, label, url)
+    except own_mcp_client.Refused as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.post("/oauth/start")
+async def oauth_start(body: SignInIn, user: CurrentUser = Depends(current_user)):
+    return {"url": await sign_in_url(user.email, body.label, body.url)}
+
+
+@public_router.get("/connect/own-mcp/callback")
+async def sign_in_callback(code: str = "", state: str = "", iss: str = "",
+                           error: str = ""):
+    """Where the server's sign-in sends the browser back. The person is the
+    one the state names; nothing in the query can say otherwise."""
+    from routes_connections import _oauth_done   # it may import this module
+
+    if error:
+        if state:
+            own_mcp_oauth.take_pending(state)      # spent either way
+        return _oauth_done(False, CANCELLED)
+    taken = own_mcp_oauth.take_pending(state)
+    if not taken:
+        return _oauth_done(False, EXPIRED)
+    started, pending = taken
+    email, label, url = started.email, pending["label"], pending["url"]
+    if iss and iss.rstrip("/") != pending["issuer"].rstrip("/"):
+        logger.info("own mcp sign-in: iss did not match for %s", email)
+        return _oauth_done(False, f"{label} answered from somewhere unexpected, so "
+                                  f"nothing was saved. Start it again from "
+                                  f"Connections.")
+    if not code:
+        return _oauth_done(False, f"{label} did not return a code. Start it again "
+                                  f"from Connections.")
+    try:
+        tokens = await own_mcp_oauth.exchange(pending, code, started.verifier)
+        said = own_mcp.address_problem(url) or await host_guard.problem(url)
+        if said:
+            return _oauth_done(False, said)
+        listed = await own_mcp_client.list_tools(url, tokens["token"], label=label)
+    except own_mcp_client.Refused as e:
+        return _oauth_done(False, str(e))
+    secrets = {"url": url, **tokens,
+               **{k: pending.get(k, "") for k in (
+                   "issuer", "token_endpoint", "resource", "client_id",
+                   "client_secret", "auth_method")}}
+    rows = await store.list_for(email)
+    existing = await store.find_by_url(email, url)
+    slug = (existing["slug"] if existing
+            else own_mcp.slug_for(label, {r["slug"] for r in rows}))
+    used, _not_used = own_mcp.snapshot(slug, listed)
+    if not used:
+        return _oauth_done(False, f"Your {label} server answered, but offers no "
+                                  f"tools I can use, so it was not saved.")
+    if existing:
+        await store.set_secrets(email, existing["id"], secrets)
+        await store.set_tools(email, existing["id"], used)
+        await store.set_login(email, existing["id"], True)
+        own_mcp_client.forget((email, existing["id"]))
+        server_id = existing["id"]
+    else:
+        if len(rows) >= own_mcp.MAX_SERVERS:
+            return _oauth_done(False, f"You can add up to {own_mcp.MAX_SERVERS} of "
+                                      f"your own servers. Remove one to add another.")
+        host = urllib.parse.urlsplit(url).hostname or ""
+        server_id = await store.add(email, slug, label, host, url, tokens["token"],
+                                    used, auth="oauth", secrets=secrets)
+    await _remember(email)
+    logger.info("own mcp sign-in: %s for %s (%d tools)", server_id, email, len(used))
+    return _oauth_done(True, f"Signed in to {label}.")
