@@ -186,3 +186,20 @@ def test_a_schema_over_32_kb_is_still_left_out_and_says_so():
     used, not_used = own_mcp.snapshot("x", {"tools": [
         {"name": "huge", "inputSchema": _schema(33_000)}]})
     assert used == [] and not_used == ["huge: its input description is over 32 KB."]
+
+
+def test_a_hyphenated_read_counts_as_a_read():
+    """Notion names its tools with hyphens. The verb check splits on
+    underscores, so notion-search read as one unknown word: a write, and
+    every Notion search asked first (measured 2026-11-30, 0 of 39 reads)."""
+    hint = {"annotations": {"readOnlyHint": True}}
+    used, _ = own_mcp.snapshot("notion", {"tools": [
+        dict(hint, name="notion-search"), dict(hint, name="notion-fetch"),
+        dict(hint, name="notion-list-private-pages"),
+        dict(hint, name="notion-delete-pages"), dict(hint, name="notion-create-pages"),
+        {"name": "notion-get-users"}]})
+    reads = {t["tool"]: t["read_only"] for t in used}
+    assert reads == {"notion-search": True, "notion-fetch": True,
+                     "notion-list-private-pages": True,
+                     "notion-delete-pages": False, "notion-create-pages": False,
+                     "notion-get-users": False}

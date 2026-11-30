@@ -124,7 +124,9 @@ def _reads(tool: str, hint: Any) -> bool:
     if hint is not True:
         return False
     import agent_tools  # late: agent_tools imports this module
-    return not agent_tools.is_write_tool(tool)
+    # The verb check splits on underscores; Notion's names use hyphens
+    # (notion-search), which read as one unknown word, so a write.
+    return not agent_tools.is_write_tool(re.sub(r"[^A-Za-z0-9]+", "_", tool))
 
 
 def snapshot(slug: str, listed: Any) -> tuple[list[dict], list[str]]:
