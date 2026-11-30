@@ -22,6 +22,21 @@ def test_the_line_names_what_is_connected_and_rules_out_the_rest():
     assert "No other app is connected" in line
 
 
+def test_the_line_says_a_tool_is_not_a_connection():
+    """Live 2026-11-30: one answer of two still said "your n8n is connected"
+    from the n8n tools everyone has."""
+    for have in ({"gmail"}, set()):
+        assert "having a tool never means the app is connected" in \
+            app_triage.connected_line(have)
+
+
+def test_the_workflow_skill_does_not_count_tools_as_connected():
+    import agent_skills
+    body = agent_skills.load_all()["build-a-workflow"]["body"]
+    assert "or you\nhave no n8n tools" not in body
+    assert "Having\nn8n tools does not count: everyone has them." in body
+
+
 def test_nothing_connected_is_said_as_nothing():
     line = app_triage.connected_line(set())
     assert "No app is connected" in line

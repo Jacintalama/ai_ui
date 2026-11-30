@@ -17,8 +17,9 @@ If you were told they have a choice between n8n and other ways, such as
 Zapier or Automations, let them choose first, and follow this skill only
 once they choose n8n.
 
-Then look at n8n in the list of apps. If it is not connected (or you
-have no n8n tools), say so in your first sentence: their n8n is not
+Then look for n8n in the line that says which apps are connected. Having
+n8n tools does not count: everyone has them. If n8n is not connected
+(not named in that line), say so in your first sentence: their n8n is not
 connected yet, and they connect it from Connections with their n8n
 address and an API key (in n8n: Settings, n8n API, Create an API key).
 You can still ask the questions below, but do not say you will build it
