@@ -111,7 +111,15 @@ NODES: Dict[str, NodeShape] = {
                 "A step whose app or tool comes from an expression is "
                 "never approved. The AIUI credential goes on nothing "
                 "else. Writing tools in it run only because the person "
-                "approves this workflow.",
+                "approves this workflow. It hands the next step ONE item "
+                "whose json is the tool's whole answer, never one item per "
+                "record: for most apps {ok, count, items: [...], truncated} "
+                "or {ok, item: {...}}; gmail_search_emails gives "
+                "{email_count, emails: [{id, subject, from, date, "
+                "snippet}]}; calendar_list_events gives {event_count, "
+                "events: [{title, start, end, location, description}]}. "
+                "A Code node after it reads $input.first().json.items (or "
+                ".emails, .events, .item).",
         parameters={"method": "POST", "url": aiui_link.RUN_URL,
                     "authentication": "genericCredentialType",
                     "genericAuthType": "httpHeaderAuth",
@@ -123,7 +131,9 @@ NODES: Dict[str, NodeShape] = {
         type="n8n-nodes-base.code",
         type_version=2,
         summary="Runs JavaScript over the items. `$input.all()` is "
-                "everything coming in; return a list of {json: {...}}.",
+                "everything coming in; return a list of {json: {...}}. "
+                "After an aiuiTool step there is ONE item: read its list "
+                "with $input.first().json.items (or .emails, .events).",
         parameters={"jsCode": "return $input.all();"}),
     "set": NodeShape(
         type="n8n-nodes-base.set",
