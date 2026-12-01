@@ -52,6 +52,10 @@ from routes_video import router as video_router
 from routes_webhook import router as webhook_router
 
 logging.basicConfig(level=logging.INFO)
+# A person's chat text must not be written to the logs: hide the query
+# string on the memory-context path (access_log_privacy.py).
+import access_log_privacy  # noqa: E402
+logging.getLogger("uvicorn.access").addFilter(access_log_privacy.RedactQuery())
 # httpx logs every request URL at INFO, and the Telegram Bot API puts the bot
 # token IN the path, so at INFO this writes the token into the container log on
 # every single call. WARNING keeps failures visible without the credential.

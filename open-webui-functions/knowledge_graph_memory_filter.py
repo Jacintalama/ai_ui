@@ -69,9 +69,11 @@ class Filter:
     async def _fetch_context(self, user_email: str, query: str) -> str:
         try:
             async with httpx.AsyncClient(timeout=self.valves.timeout_seconds) as client:
-                r = await client.get(
+                # POST, never ?q=: the access log records every URL, and
+                # this is the person's own message (2026-12-01).
+                r = await client.post(
                     f"{self.valves.tasks_url}/graph/mine/context",
-                    params={"q": query, "limit": self.valves.max_items},
+                    json={"q": query, "limit": self.valves.max_items},
                     headers={"X-User-Email": user_email},
                 )
             if r.status_code == 200:

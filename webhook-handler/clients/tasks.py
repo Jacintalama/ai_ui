@@ -318,8 +318,10 @@ class TasksClient:
 
     async def get_graph_context(self, user_email: str, query: str) -> dict[str, Any]:
         """What the graph knows about `query`, as one compact text block."""
-        resp = await self._request("GET", "/api/tasks/graph/mine/context", user_email,
-                                   params={"q": query})
+        # POST, never ?q=: the tasks access log records every URL, and this
+        # is the person's own words (2026-12-01).
+        resp = await self._request("POST", "/api/tasks/graph/mine/context", user_email,
+                                   json={"q": query})
         return resp.json()
 
     async def get_project_status(
