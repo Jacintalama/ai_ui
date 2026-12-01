@@ -449,6 +449,34 @@ async def tools_for_message(user_email: str, text: str,
         return ""
 
 
+async def tool_exists(user_email: str, name: str) -> bool | None:
+    """Whether the shared tool server has a tool called `name` for this
+    person: True, False, or None when it could not be asked.
+
+    Asked before a write is put to the person as a question (2026-12-01):
+    Vera asked to run own-notion_notion-create-pages, a name the model
+    guessed, and after "yes" the call 404'd. describe_tools answers a name
+    it does not have, or one this person may not use, with an "error".
+    """
+    try:
+        response = await _post_json(
+            _proxy_url() + "/meta/describe_tools",
+            json={"tool_names": [name]},
+            headers=_proxy_headers(user_email),
+            timeout=HINT_TIMEOUT_SECONDS)
+        if response.status_code >= 400:
+            return None
+        tools = (response.json() or {}).get("tools") or []
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not check whether a tool exists")
+        return None
+    entry = next((t for t in tools if isinstance(t, dict)
+                  and t.get("tool_name") == name), None)
+    if entry is None:
+        return None
+    return not entry.get("error")
+
+
 def called_tool_name(method_name: str, params: dict | None = None) -> str:
     """Which tool the model actually asked for.
 
