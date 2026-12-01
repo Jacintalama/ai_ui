@@ -20,7 +20,7 @@ import os
 import re
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TypeGuard
 
@@ -191,6 +191,10 @@ class TurnUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cost_usd: float | None = 0.0
+    #: The shared tool server's tools this turn actually ran, by name, so
+    #: the line under the answer names the app ("Used your Notion") instead
+    #: of the whole server ("Used the web"). 2026-12-01.
+    called: list = field(default_factory=list)
 
     def add(self, model: str, usage: object) -> None:
         # "Costs nothing", which is ":free" only. A pool id that costs money

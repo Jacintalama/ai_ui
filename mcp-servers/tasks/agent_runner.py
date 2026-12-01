@@ -38,7 +38,7 @@ import agent_memory
 import agent_routing
 from agent_tools import (ToolOutcome, arguments_of, called_tool_name,
                          execute_tool_call, tools_for_message,
-                         never_ask_about,
+                         never_ask_about, tool_exists,
                          is_write_call, is_write_tool,
                          METHODS_NO_AGENT_MAY_CALL)
 from owui_token import mint_owui_token, session_stamp_for
@@ -1073,6 +1073,19 @@ async def _chat(token: str, model: str, messages: list[dict],
                         notes.append(DECLINED_NOTE + label + ", because " + why + ".")
                         result = outcome.refused(
                             "Refused: " + why + ", so " + label + " was not run.")
+                    elif (mode == agent_access.MODE_ASK and name == "call_tool"
+                          and label != name
+                          and await tool_exists(user_email, label) is False):
+                        # Never ask about a tool this person does not have:
+                        # after "yes" it could only 404 (Vera, 2026-11-30, a
+                        # guessed own-notion_notion-create-pages). The model
+                        # is told and the person never sees it. When the
+                        # check cannot be made, it is asked as before.
+                        result = outcome.refused(
+                            "There is no tool named " + label + ", so nothing "
+                            "was run and the person was not asked. Use "
+                            "search_tools to find the right tool name, then "
+                            "call that.")
                     elif mode == agent_access.MODE_ASK:
                         # Held back, not refused. The turn ends below and picks
                         # up again once the owner answers.
@@ -1102,6 +1115,13 @@ async def _chat(token: str, model: str, messages: list[dict],
                     # that agent.
                     result = await execute_tool_call(call, user_email, tool_ids,
                                                      model, outcome=outcome)
+                # What the shared tool server ran, for the line under the
+                # answer (agent_progress.used_line_for). Only what ran.
+                if (usage is not None
+                        and outcome.status == agent_activity.STEP_OK
+                        and (name == "call_tool" or name.startswith(("own-", "my-")))
+                        and label not in usage.called):
+                    usage.called.append(label)
                 if isinstance(result, str) and len(result) > TOOL_RESULT_EXCERPT_CHARS:
                     result = (
                         result[:TOOL_RESULT_EXCERPT_CHARS]

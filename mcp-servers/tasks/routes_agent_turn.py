@@ -325,6 +325,17 @@ OWN_NOTES_PEOPLE = 500
 _OWN_NOTES: dict = {}
 
 
+async def _own_labels(email: str, called) -> dict:
+    """{slug: label} of this person's own servers, read only when a turn
+    ran one of their tools. Never raises: the slug stands in."""
+    if not any(str(n).startswith("own-") for n in called or []):
+        return {}
+    try:
+        return {r["slug"]: r["label"] for r in await own_mcp_store.list_for(email)}
+    except Exception:                                       # noqa: BLE001
+        return {}
+
+
 async def _own_notes(email: str, tools: list[str]) -> dict | None:
     """The gateway's note for a person with their own MCP servers: the usual
     note plus a line naming their servers and tools (own_mcp.jev_note).
@@ -584,7 +595,8 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
             # here.
             agent_memory.schedule_reflection(
                 user_email, agent, token, _last_user_text(messages), answer)
-            return {"answer": answer, "notes": notes}
+            return {"answer": answer, "notes": notes,
+                    "used": list(usage.called)}
         except agent_access.ApprovalRequired as err:
             outcome = STATUS_WAITING
             return _pending_payload(user_email, agent_id, err)
@@ -604,8 +616,13 @@ async def turn(body: TurnIn,
     # all, so asking it for a brief costs nothing, and doing without one left
     # every bot turn with no skills, no account context and no idea what its
     # own job was.
-    return await _run_turn(body.user_email, body.agent_id,
-                           list(body.messages), brief=True)
+    out = await _run_turn(body.user_email, body.agent_id,
+                          list(body.messages), brief=True)
+    # `used` is for the main chat's line under an answer; the bots' answer
+    # keeps the shape it always had.
+    if isinstance(out, dict):
+        out.pop("used", None)
+    return out
 
 
 #: Fed back as the tool result when the owner said no, so the agent can say
@@ -2340,11 +2357,15 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
         turn = dict(turn, agent=None)
         # What it read, left on screen. An answer built from the person's
         # own mailbox used to be indistinguishable from one the model made
-        # up, which is the difference between information and a guess.
+        # up, which is the difference between information and a guess. The
+        # shared tool server is named by what it ran (2026-12-01: a Notion
+        # answer said "Used the web").
+        used = turn.pop("used", None) or []
         return _reply([turn], queue=[], marker="",
-                      status=agent_progress.used_line(
+                      status=agent_progress.used_line_for(
                           shown_tools if plan and plan.get("skills")
-                          else picked))
+                          else picked, used,
+                          await _own_labels(body.user_email, used)))
     except Exception:                                       # noqa: BLE001
         logger.warning("the main chat's assistant could not answer; the free "
                        "model answers instead", exc_info=True)

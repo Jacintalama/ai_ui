@@ -78,12 +78,12 @@ def test_the_header_helper_has_the_secret_only_when_set(monkeypatch):
 
 
 def test_every_meta_post_uses_the_helper():
-    """Four posts reach mcp-proxy's /meta routes; none may carry the bare
+    """Five posts reach mcp-proxy's /meta routes (tool_exists, 2026-12-01); none may carry the bare
     email header on its own, or that call loses the right to run a write."""
     import inspect
     src = inspect.getsource(agent_tools)
     assert src.count('headers={"X-User-Email": user_email}') == 0
-    assert src.count("headers=_proxy_headers(user_email)") == 4
+    assert src.count("headers=_proxy_headers(user_email)") == 5
 
 
 # --- the final review, 2026-11-27 ------------------------------------------

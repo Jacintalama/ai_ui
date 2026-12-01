@@ -616,3 +616,78 @@ async def test_tool_calls_returned_in_the_final_round_are_not_run():
             tool_mode="read_only", max_iterations=2)
 
     assert ex.await_count == 2, ex.await_count
+
+
+# --- a tool the person does not have is never a question (2026-12-01) ------------
+
+def _call_tool(inner, cid="call_9"):
+    return {"id": cid, "type": "function",
+            "function": {"name": "call_tool",
+                         "arguments": json.dumps({"tool_name": inner,
+                                                  "arguments": {"title": "x"}})}}
+
+
+async def test_a_tool_that_does_not_exist_is_not_put_to_the_person():
+    """Live 2026-11-30: Vera asked to run own-notion_notion-create-pages, a
+    name the model guessed; after "yes" the call 404'd. The person was asked
+    to approve something that could not run."""
+    import agent_access
+    posts = []
+
+    async def fake_post(payload, token, timeout=None):
+        posts.append(payload)
+        if len(posts) == 1:
+            return _reply(calls=[_call_tool("own-notion_notion-create-pages")])
+        return _reply(content="I could not find that tool.")
+
+    with patch.object(agent_runner, "_post_chat", new=fake_post), \
+         patch("agent_runner.tool_exists", new=AsyncMock(return_value=False)), \
+         patch("agent_runner.execute_tool_call",
+               new=AsyncMock(return_value="ran")) as ex:
+        out = await agent_runner._chat(
+            token="t", model="agent-1",
+            messages=[{"role": "user", "content": "make a page"}],
+            tool_ids=[], user_email="owner@example.com",
+            tool_mode=agent_access.MODE_ASK)
+
+    ex.assert_not_awaited()
+    fed_back = [m for m in posts[1]["messages"] if m.get("role") == "tool"]
+    assert "no tool named own-notion_notion-create-pages" in fed_back[0]["content"]
+    assert "search_tools" in fed_back[0]["content"]
+
+
+async def test_a_tool_that_exists_is_still_asked_about():
+    import agent_access
+
+    async def fake_post(payload, token, timeout=None):
+        return _reply(calls=[_call_tool("own-notion_notion-create-pages")])
+
+    with patch.object(agent_runner, "_post_chat", new=fake_post), \
+         patch("agent_runner.tool_exists", new=AsyncMock(return_value=True)), \
+         patch("agent_runner.execute_tool_call", new=AsyncMock(return_value="ran")):
+        with pytest.raises(agent_access.ApprovalRequired):
+            await agent_runner._chat(
+                token="t", model="agent-1",
+                messages=[{"role": "user", "content": "make a page"}],
+                tool_ids=[], user_email="owner@example.com",
+                tool_mode=agent_access.MODE_ASK)
+
+
+async def test_when_it_cannot_be_checked_it_is_still_asked_about():
+    """Failing toward asking: a question about a missing tool is a nuisance,
+    a write run without asking is not."""
+    import agent_access
+
+    async def fake_post(payload, token, timeout=None):
+        return _reply(calls=[_call_tool("own-notion_notion-create-pages")])
+
+    with patch.object(agent_runner, "_post_chat", new=fake_post), \
+         patch("agent_runner.tool_exists", new=AsyncMock(return_value=None)), \
+         patch("agent_runner.execute_tool_call", new=AsyncMock(return_value="ran")) as ex:
+        with pytest.raises(agent_access.ApprovalRequired):
+            await agent_runner._chat(
+                token="t", model="agent-1",
+                messages=[{"role": "user", "content": "make a page"}],
+                tool_ids=[], user_email="owner@example.com",
+                tool_mode=agent_access.MODE_ASK)
+    ex.assert_not_awaited()
