@@ -21,9 +21,10 @@ import os
 import urllib.parse
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
+import connect_lock
 import host_guard
 import own_mcp
 import own_mcp_client
@@ -286,7 +287,8 @@ class SignInIn(BaseModel):
     url: str = ""
 
 
-async def sign_in_url(email: str, label: str, url: str) -> str:
+async def sign_in_url(email: str, label: str, url: str,
+                      response: Response = None) -> str:
     """Where to send this person's browser to sign in to the server at url.
     Raises HTTPException with a sentence. Also used by the Notion card."""
     if not own_mcp_oauth.ENABLED():
@@ -300,19 +302,24 @@ async def sign_in_url(email: str, label: str, url: str) -> str:
         raise HTTPException(400, f"You can add up to {own_mcp.MAX_SERVERS} of your "
                                  f"own servers. Remove one to add another.")
     try:
-        return await own_mcp_oauth.start(email, label, url)
+        address = await own_mcp_oauth.start(email, label, url)
     except own_mcp_client.Refused as e:
         raise HTTPException(400, str(e)) from None
+    # The browser that asked is the only one that may finish it.
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query))
+    connect_lock.arm(response, query.get("state", ""))
+    return address
 
 
 @router.post("/oauth/start")
-async def oauth_start(body: SignInIn, user: CurrentUser = Depends(current_user)):
-    return {"url": await sign_in_url(user.email, body.label, body.url)}
+async def oauth_start(body: SignInIn, response: Response,
+                      user: CurrentUser = Depends(current_user)):
+    return {"url": await sign_in_url(user.email, body.label, body.url, response)}
 
 
 @public_router.get("/connect/own-mcp/callback")
-async def sign_in_callback(code: str = "", state: str = "", iss: str = "",
-                           error: str = ""):
+async def sign_in_callback(request: Request, code: str = "", state: str = "",
+                           iss: str = "", error: str = ""):
     """Where the server's sign-in sends the browser back. The person is the
     one the state names; nothing in the query can say otherwise."""
     from routes_connections import _oauth_done   # it may import this module
@@ -326,6 +333,9 @@ async def sign_in_callback(code: str = "", state: str = "", iss: str = "",
         return _oauth_done(False, EXPIRED)
     started, pending = taken
     email, label, url = started.email, pending["label"], pending["url"]
+    if not connect_lock.passes(request, state):
+        logger.info("own mcp sign-in: finished in another browser for %s", email)
+        return _oauth_done(False, connect_lock.OTHER_BROWSER)
     if iss and iss.rstrip("/") != pending["issuer"].rstrip("/"):
         logger.info("own mcp sign-in: iss did not match for %s", email)
         return _oauth_done(False, f"{label} answered from somewhere unexpected, so "

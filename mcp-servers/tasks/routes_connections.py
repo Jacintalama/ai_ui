@@ -19,12 +19,13 @@ import urllib.parse
 from typing import Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 import connection_health as H
 import connect_attempt as CA
+import connect_lock
 import host_guard
 import connections as C
 import crypto_utils
@@ -317,7 +318,8 @@ async def _ask_vendor(provider: C.Provider, values: Dict[str, str],
 
 @router.get("/{provider_id}/oauth/start")
 async def oauth_start(provider_id: str,
-                      user: CurrentUser = Depends(current_user)):
+                      user: CurrentUser = Depends(current_user),
+                      response: Response = None):
     """Where to send the browser to approve this connection.
 
     Returns a URL rather than redirecting, so the caller can open it in a popup
@@ -336,6 +338,7 @@ async def oauth_start(provider_id: str,
                 status_code=503,
                 detail="One-click connect is not set up for this app yet.")
         state = O.STATES.mint(user.email)
+        connect_lock.arm(response, state)
         back = (_redirect_uri(provider_id) + "?state="
                 + urllib.parse.quote(state, safe=""))
         return {"url": T.authorize_url(back)}
@@ -346,7 +349,7 @@ async def oauth_start(provider_id: str,
             and _notion_by_mcp()):
         import routes_own_mcp
         return {"url": await routes_own_mcp.sign_in_url(
-            user.email, "Notion", routes_own_mcp.NOTION_MCP)}
+            user.email, "Notion", routes_own_mcp.NOTION_MCP, response)}
 
     if not O.configured(provider_id):
         raise HTTPException(
@@ -363,6 +366,7 @@ async def oauth_start(provider_id: str,
     # parameter to somebody else's consent screen.
     verifier = O.new_verifier() if O.PROVIDERS[provider_id].pkce else ""
     state = O.STATES.mint(user.email, verifier=verifier)
+    connect_lock.arm(response, state)
 
     # A FIRST GitHub connect goes to the install page, where the person
     # picks their repositories and comes straight back (2026-11-04, Ralph:
@@ -438,16 +442,18 @@ public_router = APIRouter()
 
 
 @public_router.get("/connect/{provider_id}/callback")
-async def oauth_callback_public(provider_id: str, code: str = "",
-                                state: str = "", error: str = ""):
+async def oauth_callback_public(request: Request, provider_id: str,
+                                code: str = "", state: str = "",
+                                error: str = ""):
     """The callback people actually see. Delegates, never duplicates."""
     return await oauth_callback(provider_id, code=code, state=state,
-                                error=error)
+                                error=error, request=request)
 
 
 @router.get("/{provider_id}/oauth/callback")
 async def oauth_callback(provider_id: str, code: str = "", state: str = "",
-                         error: str = "", error_description: str = ""):
+                         error: str = "", error_description: str = "",
+                         request: Request = None):
     """Where the vendor sends the browser back.
 
     Deliberately NOT authenticated by the session. The user this grant belongs
@@ -495,6 +501,12 @@ async def oauth_callback(provider_id: str, code: str = "", state: str = "",
         return _oauth_done(False, "That approval link has expired. Start the "
                                   "connection again.")
     email = started.email
+    # The state names the person; the cookie proves this is the browser
+    # they started in (connect_lock.py). A link somebody else started and
+    # sent along ends here, with the state already spent.
+    if not connect_lock.passes(request, state):
+        await CA.record(email, provider_id, "other_browser")
+        return _oauth_done(False, connect_lock.OTHER_BROWSER)
     if not code:
         await CA.record(email, provider_id, "no_code")
         return _oauth_done(False, provider.label + " did not return a code.")
@@ -975,7 +987,8 @@ class TrelloTokenBody(BaseModel):
 
 
 @router.post("/trello/oauth/token")
-async def trello_oauth_token(body: TrelloTokenBody) -> dict:
+async def trello_oauth_token(body: TrelloTokenBody,
+                             request: Request = None) -> dict:
     """Finish a Trello one-click connect.
 
     Deliberately NOT authenticated by the session, for the same reason the
@@ -992,6 +1005,9 @@ async def trello_oauth_token(body: TrelloTokenBody) -> dict:
         # Expired, replayed or forged. All three get the same answer.
         return {"ok": False, "message": "That approval expired. Start the "
                                         "connection again."}
+    if not connect_lock.passes(request, body.state):
+        await CA.record(email, T.PROVIDER_ID, "other_browser")
+        return {"ok": False, "message": connect_lock.OTHER_BROWSER}
     token = T.token_from_fragment(body.fragment)
     if not T.looks_like_token(token):
         # Never echo what ARRIVED: it is either a credential or somebody

@@ -58,6 +58,7 @@ STAGES = frozenset({
     "started",                 # we sent them to the vendor
     "declined",                # cancelled, or the vendor refused the request
     "state_bad",               # came back with a state we cannot verify
+    "other_browser",           # came back in a browser that did not start it
     "no_code",                 # came back approved with nothing to exchange
     "verifier_missing",        # PKCE verifier gone, so the exchange cannot run
     "exchange_unreachable",    # we could not reach the vendor's token endpoint
