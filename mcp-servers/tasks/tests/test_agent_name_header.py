@@ -26,7 +26,7 @@ def _agent_header_section(js):
     assertions pass by accident.
     """
     start = js.index("===== Agent name in the reply header =====")
-    end = js.index("Integrations UI v16-connect-your-own loaded")
+    end = js.index("Integrations UI v17-settings-mcp loaded")
     assert start < end
     return js[start:end]
 

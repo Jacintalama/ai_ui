@@ -712,6 +712,132 @@
     document.body.appendChild(createIntegrationsModal());
   };
 
+  // ---- MCP servers in Settings (2026-12-01) ---------------------------
+  // Standup 2026-12-01: people look for "add an MCP server" in Settings,
+  // where Open WebUI keeps its own tool servers, and Lukas wanted that
+  // screen for every user. It cannot be that screen: Open WebUI 0.12.0
+  // lets only an admin add an MCP server (every /tool_servers route needs
+  // get_admin_user), and the screen it gives a user (direct tool servers)
+  // hides the MCP type and the OAuth sign-in altogether
+  // (AddToolServerModal, `{#if !direct}`); what a user can add there runs
+  // in the browser for ordinary models, never in Auto, agents, cron or
+  // Discord. So the tab is OURS, beside Open WebUI's own: the same cards
+  // and form as Connections, whose servers work everywhere.
+  var AIUI_MCP_TAB = 'aiui-settings-mcp-tab';
+  var AIUI_MCP_PANE = 'aiui-settings-mcp-pane';
+  var AIUI_MCP_ICON = '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" '
+    + 'stroke="currentColor" viewBox="0 0 24 24" class="size-3.5" stroke-width="2">'
+    + '<path stroke-linecap="round" stroke-linejoin="round" d="M9 7V3m6 4V3M7 7h10v4a5 5 0 0 1-10 0V7zm5 9v5"/></svg>';
+
+  function aiuiShowMcpPane(nav, tab) {
+    if (document.getElementById(AIUI_MCP_PANE)) return;
+    var dialog = nav.closest('[role="dialog"]') || document;
+    // Open WebUI draws the open tab's content as #tab-<name>; its parent is
+    // the content box. Its own panel stays mounted, only hidden, so going
+    // back to the same tab shows it exactly as it was.
+    var panel = dialog.querySelector('[id^="tab-"]');
+    var box = panel && panel.parentElement;
+    if (!box) return;
+    Array.prototype.forEach.call(box.children, function (c) {
+      c.setAttribute('data-aiui-hidden', '1');
+      c.style.display = 'none';
+    });
+    var pane = document.createElement('div');
+    pane.id = AIUI_MCP_PANE;
+    pane.setAttribute('role', 'tabpanel');
+    pane.style.cssText = 'height:100%;min-height:420px;display:flex;flex-direction:column;';
+    box.appendChild(pane);
+    createIntegrationsModal({ only: 'own-mcp', mount: pane });
+    // Look selected. Open WebUI only repaints a tab when its own state
+    // changes, so the classes are swapped by hand and put back on leaving.
+    var sel = nav.querySelector('button[role="tab"][aria-selected="true"]');
+    if (sel && sel !== tab) {
+      tab.__aiuiPrev = { el: sel, cls: sel.className };
+      tab.className = sel.className;
+      sel.className = tab.__aiuiCls;
+      sel.setAttribute('aria-selected', 'false');
+    }
+    tab.setAttribute('aria-selected', 'true');
+  }
+
+  function aiuiHideMcpPane(tab) {
+    var pane = document.getElementById(AIUI_MCP_PANE);
+    if (!pane) return;
+    var box = pane.parentElement;
+    pane.remove();
+    Array.prototype.forEach.call(box.querySelectorAll('[data-aiui-hidden]'), function (c) {
+      c.style.display = '';
+      c.removeAttribute('data-aiui-hidden');
+    });
+    tab.className = tab.__aiuiCls;
+    tab.setAttribute('aria-selected', 'false');
+    var prev = tab.__aiuiPrev;
+    tab.__aiuiPrev = null;
+    if (prev && prev.el.isConnected) {
+      prev.el.className = prev.cls;
+      prev.el.setAttribute('aria-selected', 'true');
+    }
+  }
+
+  function aiuiAddMcpTab() {
+    var nav = document.getElementById('settings-tabs-container');
+    if (!nav || document.getElementById(AIUI_MCP_TAB)) return;
+    var first = nav.querySelector('button[role="tab"]');
+    var tabs = first && first.parentElement;
+    if (!tabs) return;
+    // In the person's own part, before "Data": after Preferences, where a
+    // person who is not an admin looks. Account if Data is missing.
+    var ref = tabs.querySelector('button[role="tab"][aria-controls="tab-data-controls"]')
+           || tabs.querySelector('button[role="tab"][aria-controls="tab-account"]');
+    var anchor = ref;
+    if (ref && ref.previousElementSibling && ref.previousElementSibling.tagName === 'SPAN') {
+      anchor = ref.previousElementSibling;
+    }
+    var heading = (anchor && anchor.tagName === 'SPAN') ? anchor
+                : tabs.querySelector(':scope > span');
+    var label = document.createElement('span');
+    label.className = heading ? heading.className : '';
+    label.textContent = 'Tools';
+    var tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = AIUI_MCP_TAB;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', AIUI_MCP_PANE);
+    tab.setAttribute('aria-selected', 'false');
+    var plain = tabs.querySelector('button[role="tab"][aria-selected="false"]') || first;
+    tab.className = plain.className;
+    tab.__aiuiCls = tab.className;
+    tab.innerHTML = AIUI_MCP_ICON + ' <span>MCP Servers</span>';
+    if (anchor) {
+      tabs.insertBefore(label, anchor);
+      tabs.insertBefore(tab, anchor);
+    } else {
+      tabs.appendChild(label);
+      tabs.appendChild(tab);
+    }
+    tab.addEventListener('click', function (e) {
+      e.preventDefault();
+      aiuiShowMcpPane(nav, tab);
+    });
+    // Any other tab: put Open WebUI's panel back BEFORE its own handler
+    // runs, so it repaints from the state it last drew.
+    tabs.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest && e.target.closest('button[role="tab"]');
+      if (b && b !== tab) aiuiHideMcpPane(tab);
+    }, true);
+  }
+
+  var aiuiMcpTabQueued = false;
+  new MutationObserver(function () {
+    if (aiuiMcpTabQueued) return;
+    aiuiMcpTabQueued = true;
+    requestAnimationFrame(function () {
+      aiuiMcpTabQueued = false;
+      try { aiuiAddMcpTab(); } catch (e) {}
+    });
+  }).observe(document.body, { childList: true, subtree: true });
+  try { aiuiAddMcpTab(); } catch (e) {}
+
   //: The addresses a person actually tries when looking for Connections.
   //:
   //: Not invented. On 2026-11-16 a capable browser assistant, asked to
@@ -793,7 +919,12 @@
     notifyConnectionsChanged();
   }
 
-  function createIntegrationsModal() {
+  // opts.only === 'own-mcp' draws only the person's own MCP servers and the
+  // card to add one, inside opts.mount (the Settings tab below), and asks
+  // nothing about the apps.
+  function createIntegrationsModal(opts) {
+    opts = opts || {};
+    var mcpOnly = opts.only === 'own-mcp' && !!opts.mount;
     var email = getEffectiveEmail();
     var overlay = document.createElement('div');
     overlay.id = 'aiui-integrations-overlay';
@@ -801,7 +932,9 @@
 
     var modal = document.createElement('div');
     modal.style.cssText = 'background:#151515;border:1px solid #2a2a2a;border-radius:16px;padding:0;max-width:920px;width:92%;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 25px 60px rgba(0,0,0,0.6);';
-    activeIntModal = modal;
+    // The Google callbacks repaint the open Connections dialog through this;
+    // the Settings tab has no Google cards to repaint.
+    if (!mcpOnly) activeIntModal = modal;
 
     modal.innerHTML =
       '<div style="padding:20px 24px 14px 24px;border-bottom:1px solid #242424;">' +
@@ -1839,12 +1972,13 @@
       grid.innerHTML = '';
       var term = searchTerm.toLowerCase();
       APPS.filter(function (a) {
+        if (mcpOnly) return false;
         if (activeCat !== 'All' && a.cat !== activeCat) return false;
         if (term && a.name.toLowerCase().indexOf(term) === -1) return false;
         return true;
       }).forEach(function (a) { grid.appendChild(makeCard(a)); });
       // A person's own MCP servers, then the card to add one, always last.
-      if (activeCat === 'All' || activeCat === 'Tools & Automation') {
+      if (mcpOnly || activeCat === 'All' || activeCat === 'Tools & Automation') {
         ownServers.filter(function (s) {
           return !term || String(s.label || '').toLowerCase().indexOf(term) !== -1;
         }).forEach(function (s) { grid.appendChild(ownMcpCard(s)); });
@@ -1876,6 +2010,27 @@
 
     renderGrid();
     ownMcpLoad();
+
+    if (mcpOnly) {
+      // Same cards, same form, same routes as Connections; only the frame
+      // differs. Returns before the app and Google checks below, which
+      // would be a dozen requests for cards this view never draws.
+      modal.querySelector('h2').textContent = 'MCP servers';
+      modal.querySelector('p').textContent = 'Add an MCP server by its address. '
+        + 'If it asks you to sign in, you sign in with your own account; '
+        + 'otherwise paste a token if it needs one. Its tools work for you only, '
+        + 'in the chat, your agents, cron jobs and Discord. '
+        + 'A tool that can change something asks you first.';
+      ['#aiui-conn-search', '#aiui-conn-tabs', '#aiui-close-modal'].forEach(function (sel) {
+        var el = modal.querySelector(sel);
+        if (el) el.style.display = 'none';
+      });
+      modal.style.cssText = 'background:#151515;border:1px solid #2a2a2a;border-radius:16px;'
+        + 'padding:0;width:100%;height:100%;min-height:0;display:flex;flex-direction:column;'
+        + 'overflow:hidden;box-sizing:border-box;';
+      opts.mount.appendChild(modal);
+      return modal;
+    }
 
     // Token providers: one call describes them all and says which are linked.
     fetch('/api/tasks/connections', { headers: authHeaders() })
@@ -7888,5 +8043,5 @@
     aiuiOpenConnectionsWhenReady(0);
   }
 
-  console.log('[AIUI] Integrations UI v16-connect-your-own loaded');
+  console.log('[AIUI] Integrations UI v17-settings-mcp loaded');
 })();
