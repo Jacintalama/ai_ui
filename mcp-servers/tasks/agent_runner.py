@@ -1115,6 +1115,13 @@ async def _chat(token: str, model: str, messages: list[dict],
                     # that agent.
                     result = await execute_tool_call(call, user_email, tool_ids,
                                                      model, outcome=outcome)
+                # What the shared tool server ran, for the line under the
+                # answer (agent_progress.used_line_for). Only what ran.
+                if (usage is not None
+                        and outcome.status == agent_activity.STEP_OK
+                        and (name == "call_tool" or name.startswith(("own-", "my-")))
+                        and label not in usage.called):
+                    usage.called.append(label)
                 if isinstance(result, str) and len(result) > TOOL_RESULT_EXCERPT_CHARS:
                     result = (
                         result[:TOOL_RESULT_EXCERPT_CHARS]

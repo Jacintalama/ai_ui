@@ -87,6 +87,53 @@ def places(tools) -> str:
     return _join([label_for(t) for t in (tools or [])])
 
 
+#: The shared tool server: what it was used FOR is named from the calls.
+PROXY = "server:mcp-proxy"
+
+
+def _app_label(app: str) -> str:
+    try:
+        import connections
+        provider = connections.provider(app)
+        return provider.label if provider else app
+    except Exception:                                       # noqa: BLE001
+        return app
+
+
+def proxy_places(called, own_labels=None) -> list:
+    """What the shared tool server was used for, one place per app, in the
+    order first used: a person's own server by its label ("your Notion"), a
+    built connector by its app ("your Trello"), anything else "the web"."""
+    own_labels = own_labels or {}
+    out = []
+    for name in called or []:
+        name = str(name or "")
+        if name.startswith("own-") and "_" in name:
+            slug = name[len("own-"):].split("_", 1)[0]
+            place = "your " + (own_labels.get(slug) or slug)
+        elif name.startswith("my-") and "_" in name:
+            place = "your " + _app_label(name[len("my-"):].split("_", 1)[0])
+        else:
+            place = "the web"
+        if place not in out:
+            out.append(place)
+    return out
+
+
+def used_line_for(tools, called, own_labels=None) -> str:
+    """The line left under an answer, from what was picked and, for the
+    shared tool server, what it actually ran (2026-12-01: a Notion answer
+    read "Used the web"). A shared server that ran nothing is not claimed."""
+    labels = []
+    for tool in tools or []:
+        if tool == PROXY:
+            labels.extend(proxy_places(called, own_labels))
+        else:
+            labels.append(label_for(tool))
+    where = _join(labels)
+    return ("Used %s" % where) if where else ""
+
+
 def reading_line(tools) -> str:
     """The line said while the assistant's turn runs. Empty for no tools,
     which is the message the free model answers and should stay silent."""
