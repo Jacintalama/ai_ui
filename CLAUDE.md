@@ -305,6 +305,14 @@ Discord. Design `docs/superpowers/specs/2026-11-26-own-mcp-servers-design.md`.
   before expiry and once on a 401, a rotated refresh token saved before the
   call goes on, one lock per server; `invalid_grant` sets `login_ok=false`
   (its own flag: a good tools/list must not revive an ended login).
+- **Settings has an MCP Servers tab (2026-12-01)**: `integrations-ui.js`
+  adds it to Open WebUI's Settings dialog (Personal, under "Tools",
+  `aiuiAddMcpTab`), drawing the same cards and form as Connections
+  (`createIntegrationsModal({only: 'own-mcp', mount})`). Not Open WebUI's
+  own screen: in 0.12.0 only an admin can add an MCP server there, and its
+  user screen (direct tool servers) hides the MCP type and OAuth and runs
+  in the browser for ordinary models only. Research:
+  `docs/superpowers/specs/2026-12-01-openwebui-mcp-for-users-research.md`.
 - **Notion**: with no `NOTION_CLIENT_ID`, the Notion card's one-click and
   the chat's Connect Notion open this sign-in, and `/api/tasks/connections`
   reports Notion `connected`, `via: "mcp"`. Only TRIAGE counts it as Notion;
