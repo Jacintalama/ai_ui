@@ -25,6 +25,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # because that's when a connection is opened.
 os.environ.setdefault("DATABASE_URL", "postgresql://nobody@nowhere/nobody")
 
+# A one-click sign-in finishes only in the browser that started it
+# (connect_lock.py). Most tests drive a callback as a plain function with no
+# browser, so the suite runs with the lock off; tests/test_connect_lock.py
+# turns it on and goes through the real routes. Production has it on.
+os.environ.setdefault("CONNECT_LOCK", "0")
+
 # Same reasoning for the fernet key: crypto_utils raises at IMPORT time when
 # AIUI_FERNET_KEY is unset, and routes_projects imports it (export feature,
 # b627b88be), so any test transitively importing routes_projects needed the key

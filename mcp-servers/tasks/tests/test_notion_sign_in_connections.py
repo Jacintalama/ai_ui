@@ -109,7 +109,7 @@ def test_notion_oauth_start_answers_the_own_mcp_url_without_a_client_id(
         world, monkeypatch):
     asked = []
 
-    async def sign_in_url(email, label, url):
+    async def sign_in_url(email, label, url, response=None):
         asked.append((email, label, url))
         return "https://mcp.notion.com/authorize?x=1"
     monkeypatch.setattr(routes_own_mcp, "sign_in_url", sign_in_url)

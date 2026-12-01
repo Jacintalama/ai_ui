@@ -244,6 +244,18 @@ Two consequences worth knowing:
   in sync; there is no shared package because each service is its own build
   context.
 
+**A one-click sign-in in tasks finishes only in the browser that started it
+(2026-12-01, `connect_lock.py`).** The state names the person; on its own
+it let anybody start a sign-in on their own account, send the approval link,
+and have whoever approved it attach THEIR vendor account (login CSRF).
+Every start (`/connections/<id>/oauth/start`, `/own-mcp/oauth/start`) sets
+an HttpOnly, Secure, SameSite=Lax cookie named for the state; every return
+(`/connect/<id>/callback`, the Trello token post, `/connect/own-mcp/callback`)
+refuses without it, after spending the state. `CONNECT_LOCK=0` turns it off;
+the test suite runs with it off (conftest) and `tests/test_connect_lock.py`
+turns it on. The three Google connects live in their own services and are
+not covered yet.
+
 A token row is keyed by the account's **email**, never an Open WebUI user id.
 Migration 063 enforces that with a `CHECK` on `gmail_tokens`, `gdrive_tokens`
 and `calendar_tokens`, and `mcp-servers/gmail/account_identity.py` resolves an
