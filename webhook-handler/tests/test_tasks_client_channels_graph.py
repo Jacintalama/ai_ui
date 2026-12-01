@@ -49,15 +49,19 @@ async def test_knowledge_graph_is_the_public_mine_route():
 
 
 @pytest.mark.asyncio
-async def test_graph_context_sends_the_query_as_q():
+async def test_graph_context_posts_the_query_and_keeps_it_out_of_the_url():
+    """The person's words never go in a URL: the tasks access log records
+    every URL (2026-12-01)."""
+    import json
     with respx.mock() as mock:
-        route = mock.get(f"{BASE}/api/tasks/graph/mine/context").mock(
+        route = mock.post(f"{BASE}/api/tasks/graph/mine/context").mock(
             return_value=Response(200, json={"context": "x", "count": 1, "used": True}))
         data = await _client().get_graph_context(EMAIL, "my portfolio")
     assert route.called
     req = route.calls.last.request
     _only_user_email(req)
-    assert req.url.params["q"] == "my portfolio"
+    assert req.url.query == b""
+    assert json.loads(req.content) == {"q": "my portfolio"}
     assert data["used"] is True
 
 

@@ -1111,6 +1111,23 @@ async def my_graph_context(
                              include_team=user.is_admin)
 
 
+class ContextIn(BaseModel):
+    q: str = ""
+    limit: int = 6
+
+
+@router.post("/context")
+async def my_graph_context_post(
+    body: ContextIn,
+    user: CurrentUser = Depends(current_user),
+):
+    """The same as GET /context, with the text in the body: the person's
+    message must never be part of a URL, which the access log records
+    (2026-12-01). The memory filter and the bot use this one."""
+    return await context_for(user.email, body.q, body.limit,
+                             include_team=user.is_admin)
+
+
 @router.post("/prebuild")
 async def run_prebuild(user: CurrentUser = Depends(current_user)):
     """Admin-only manual trigger of the nightly sweep (also how it's verified
