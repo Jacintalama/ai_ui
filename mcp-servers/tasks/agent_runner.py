@@ -666,6 +666,10 @@ async def _record_step(run_id, agent_id, user_email, call,
         name = name.strip() if isinstance(name, str) else ""
         if not name:
             return
+        # The tool a call_tool call ran, not "call_tool", which every
+        # shared-server call arrives as (2026-12-02: half of all cron steps
+        # said only that, so which app a run used could not be counted).
+        name = called_tool_name(name, arguments_of(call)) or name
         await agent_activity.record_step(
             run_id, agent_id, user_email, name,
             getattr(outcome, "status", agent_activity.STEP_OK),
