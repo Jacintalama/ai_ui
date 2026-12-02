@@ -143,3 +143,90 @@ def test_link_ignores_an_address_on_its_own_url(main, stored):
                    headers={"X-User-Email": OWNER}, follow_redirects=False)
     assert oauth_state.verify_state(_state_of(r.headers["location"])) == OWNER
     assert VICTIM not in r.headers["location"]
+
+
+# --- the browser that started it (2026-12-02) --------------------------------
+# The signed state names the person, but not WHO comes back with it. Someone
+# could press Connect on their own account, keep Google's approval link and
+# send it on: whoever approved it attached THEIR Google to the sender's
+# account (login CSRF), and the sender's agents then read that inbox. Starting
+# a connect now marks this browser with a cookie, and the callback saves
+# nothing without it. The rest of this suite runs with the lock off
+# (conftest), so these turn it on.
+
+@pytest.fixture
+def locked(monkeypatch):
+    monkeypatch.setenv("CONNECT_LOCK", "1")
+
+
+def _browser(main):
+    """A browser that keeps cookies; https, so it sends a Secure one back."""
+    return TestClient(main.app, base_url="https://testserver")
+
+
+def _start(browser, who=OWNER):
+    r = browser.get("/auth/google/link", headers={"X-User-Email": who},
+                    follow_redirects=False)
+    assert r.status_code in (302, 307)
+    return r, _state_of(r.headers["location"])
+
+
+def test_the_lock_is_on_unless_switched_off(monkeypatch):
+    import connect_lock
+    monkeypatch.delenv("CONNECT_LOCK", raising=False)
+    assert connect_lock.ENABLED() is True
+    monkeypatch.setenv("CONNECT_LOCK", "0")
+    assert connect_lock.ENABLED() is False
+
+
+def test_starting_a_connect_marks_this_browser(main, stored, locked):
+    import connect_lock
+    r, state = _start(_browser(main))
+    cookie = r.headers["set-cookie"]
+    assert cookie.startswith(connect_lock.cookie_name(state) + "=")
+    for part in ("HttpOnly", "Secure", "SameSite=lax", "Max-Age=600",
+                 "Path=/"):
+        assert part.lower() in cookie.lower(), cookie
+    assert state not in cookie, "the state itself never goes in the cookie"
+
+
+def test_the_bot_link_marks_the_browser_that_opens_it(main, stored, locked):
+    import connect_lock
+    import oauth_state
+    state = oauth_state.sign_state(OWNER)
+    r = _browser(main).get("/auth/google/start", params={"state": state},
+                           follow_redirects=False)
+    assert r.status_code in (302, 307)
+    assert r.headers["set-cookie"].startswith(
+        connect_lock.cookie_name(state) + "=")
+
+
+def test_the_browser_that_started_it_connects(main, stored, locked):
+    browser = _browser(main)
+    _, state = _start(browser)
+    back = browser.get("/auth/google/callback",
+                       params={"code": "c", "state": state})
+    assert back.status_code == 200
+    assert stored["calendar"] == OWNER
+
+
+def test_an_approval_finished_in_another_browser_saves_nothing(
+        main, stored, locked):
+    _, state = _start(_browser(main))
+    back = _browser(main).get("/auth/google/callback",
+                              params={"code": "c", "state": state})
+    assert back.status_code == 400
+    assert stored == {}, "a Google account was attached from another browser"
+    assert "different browser" in back.text
+
+
+def test_a_mark_from_another_connect_does_not_pass(main, stored, locked):
+    """The person's own browser has started a connect of its own; the
+    approval it is sent back with is somebody else's."""
+    browser = _browser(main)
+    _start(browser, who=VICTIM)
+    _, theirs = _start(_browser(main), who=OWNER)
+    back = browser.get("/auth/google/callback",
+                       params={"code": "c", "state": theirs})
+    assert back.status_code == 400
+    assert stored == {}

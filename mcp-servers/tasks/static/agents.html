@@ -1708,7 +1708,11 @@
     // Google is not one of the Connect Your Own App providers: Gmail,
     // Calendar and Drive all come from a single OAuth grant on the mail
     // service, so it gets its own row rather than one row per tool.
-    var GOOGLE_START = "/auth/google/start";
+    // The page never names the account (2026-12-02): the link reads it from
+    // the session, signs it, and marks this browser as the one the consent
+    // must come back to (connect_lock.py). This used to open
+    // "/auth/google/start?user_email=", a path nothing serves.
+    var GOOGLE_CONNECT = "/gmail/auth/google/link?connect=all";
 
     // Reloading the tiles rebuilds them, so anything already ticked has to be
     // carried across by hand or connecting an app would quietly clear the
@@ -1822,9 +1826,7 @@
 
       if (pr.provider === "__google__") {
         // A redirect, not a form: Google's own consent screen does the asking.
-        var url = GOOGLE_START + "?user_email="
-                + encodeURIComponent(state.email || "");
-        window.open(url, "_blank", "noopener");
+        window.open(GOOGLE_CONNECT, "_blank", "noopener");
         body.innerHTML = '<div class="conn-where">A Google window opened. '
           + "Finish there, then press Done and your tools will be ready.</div>";
         return;

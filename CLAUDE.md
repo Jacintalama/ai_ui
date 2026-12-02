@@ -253,8 +253,13 @@ an HttpOnly, Secure, SameSite=Lax cookie named for the state; every return
 (`/connect/<id>/callback`, the Trello token post, `/connect/own-mcp/callback`)
 refuses without it, after spending the state. `CONNECT_LOCK=0` turns it off;
 the test suite runs with it off (conftest) and `tests/test_connect_lock.py`
-turns it on. The three Google connects live in their own services and are
-not covered yet.
+turns it on. The three Google connects have the same lock since 2026-12-02:
+`connect_lock.py` is an identical copy in gmail, gdrive and calendar (a
+gmail test checks they match), `/auth/google/link` and `/auth/google/start`
+set the cookie, and `/auth/google/callback` saves nothing without it; their
+suites run with it off and `test_signed_connect_state.py` turns it on. Not
+covered: a Discord or Slack start link that is forwarded is opened, and so
+armed, in the other person's browser.
 
 A token row is keyed by the account's **email**, never an Open WebUI user id.
 Migration 063 enforces that with a `CHECK` on `gmail_tokens`, `gdrive_tokens`

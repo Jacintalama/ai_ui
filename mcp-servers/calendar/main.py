@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+import connect_lock
 import oauth_state  # sign/verify the OAuth state (owner identity)
 
 app = FastAPI(
@@ -232,7 +233,7 @@ async def auth_start(state: str = ""):
     if not owner:
         return _connect_failed("This connect link is not valid, or it has "
                                "expired. Press Connect again.")
-    return RedirectResponse(_google_url(state))
+    return connect_lock.arm(RedirectResponse(_google_url(state)), state)
 
 
 @app.get("/auth/google/link")
@@ -246,11 +247,11 @@ async def auth_link(request: Request):
         state = oauth_state.sign_state(email)
     except RuntimeError:
         return _connect_failed("This server cannot start a connect right now.")
-    return RedirectResponse(_google_url(state))
+    return connect_lock.arm(RedirectResponse(_google_url(state)), state)
 
 
 @app.get("/auth/google/callback")
-async def auth_callback(code: str, state: str = ""):
+async def auth_callback(request: Request, code: str, state: str = ""):
     """Handle Google OAuth callback.
 
     This service verified nothing at all before: the state was unquoted and
@@ -260,6 +261,11 @@ async def auth_callback(code: str, state: str = ""):
     if not owner:
         return _connect_failed("This connect could not be verified. Press "
                                "Connect again.")
+    # And it must come back to the browser that started it
+    # (connect_lock.py), or a forwarded approval link attaches whoever
+    # approved it to this account.
+    if not connect_lock.passes(request, state):
+        return _connect_failed(connect_lock.OTHER_BROWSER)
     user_email = owner
     try:
         async with httpx.AsyncClient() as client:
