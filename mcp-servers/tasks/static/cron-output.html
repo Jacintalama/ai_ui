@@ -126,6 +126,7 @@
     .reader-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .reader-meta { display: flex; align-items: center; gap: 8px; color: var(--muted);
                    font-size: 13px; margin-top: 4px; }
+    .reader-used { color: var(--muted); }
     .back { display: none; margin-bottom: 12px; }
     .placeholder { height: 100%; display: grid; place-items: center; text-align: center;
                    color: var(--muted); padding: 28px; }
@@ -488,6 +489,9 @@
         var t = el("time", null, longWhen(o.at));
         if (o.at) t.setAttribute("datetime", o.at);
         meta.appendChild(t);
+        // Which apps the run used (2026-12-02), as text: an own server's
+        // label is typed by the person.
+        if (o.used) meta.appendChild(el("span", "reader-used", String(o.used)));
         left.appendChild(meta);
         top.appendChild(left);
         var toggle = el("button", "btn", o.unread ? "Mark as read" : "Mark as unread");

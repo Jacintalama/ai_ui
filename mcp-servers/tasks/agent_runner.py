@@ -35,8 +35,10 @@ import agent_graph
 import agent_handoff
 import agent_jev
 import agent_memory
+import agent_progress
 import agent_routing
 from agent_tools import (ToolOutcome, arguments_of, called_tool_name,
+                         tools_that_ran,
                          execute_tool_call, tools_for_message,
                          never_ask_about, tool_exists,
                          is_write_call, is_write_tool,
@@ -666,6 +668,10 @@ async def _record_step(run_id, agent_id, user_email, call,
         name = name.strip() if isinstance(name, str) else ""
         if not name:
             return
+        # The tool a call_tool call ran, not "call_tool", which every
+        # shared-server call arrives as (2026-12-02: half of all cron steps
+        # said only that, so which app a run used could not be counted).
+        name = called_tool_name(name, arguments_of(call)) or name
         await agent_activity.record_step(
             run_id, agent_id, user_email, name,
             getattr(outcome, "status", agent_activity.STEP_OK),
@@ -1244,6 +1250,28 @@ async def _tools_for_schedule(sched, tools: list) -> list:
     return [t for t in tools if t in keep]
 
 
+async def used_line_for_run(user_email: str, tools, usage) -> str:
+    """The "Used your email and your Notion" line for a cron run, built
+    from what it ran with the main chat's rules (agent_progress.
+    used_line_for, 2026-12-02). A schedule's tools are every tool its
+    agent has, not a pick, so a lookup that fails gives no line rather
+    than naming all of them. "" for a run that used nothing. Never raises.
+    """
+    try:
+        # Deferred, like run_agent's own import from there.
+        from routes_agent_turn import _own_labels
+        called = list(getattr(usage, "called", None) or [])
+        methods = list(getattr(usage, "ran", None) or [])
+        ran = await tools_that_ran(methods, tools) if methods else set()
+        return agent_progress.used_line_for(
+            list(tools or []), called,
+            await _own_labels(user_email, called), ran)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not tell which apps a cron run used",
+                       exc_info=True)
+        return ""
+
+
 async def run_agent(sched) -> tuple[str, str, dict]:
     """Run one schedule as its agent. Returns (status, result, extras).
 
@@ -1414,9 +1442,14 @@ async def run_agent(sched) -> tuple[str, str, dict]:
                 intent=agent_escalation.Intent(
                     person_text=getattr(sched, "prompt", "") or ""),
                 usage=usage)
+            # Which apps it used, for the cron card, Cron Outputs and the
+            # Discord or Slack delivery (2026-12-02). On every return from
+            # here on: a run that failed after using its tools still used them.
+            used = await used_line_for_run(sched.user_email, tools or [], usage)
+            extras = {"used": used} if used else {}
             if not answer and not notes:
                 outcome = "failed"
-                return ("failed", "The agent returned an empty answer.", {})
+                return ("failed", "The agent returned an empty answer.", extras)
             # A run that spent every round and produced no answer is a failed run,
             # whatever the loop called it. It used to come back "completed"
             # carrying only the note about stopping early, which on a schedule
@@ -1426,7 +1459,7 @@ async def run_agent(sched) -> tuple[str, str, dict]:
                 outcome = "failed"
                 return ("failed",
                         "The agent ran out of tool rounds before it could answer. "
-                        "Nothing was delivered for this run.", {})
+                        "Nothing was delivered for this run.", extras)
             # The busy sentence is not a report. Delivered as "completed" it goes
             # out as the week's output, and _messages_for only carries
             # last_result forward from a completed run, so it also comes back as
@@ -1436,7 +1469,7 @@ async def run_agent(sched) -> tuple[str, str, dict]:
             # also changes ROUTER_EXHAUSTED, which shipped as completed before.
             if answer in (FREE_POOL_EXHAUSTED, ROUTER_EXHAUSTED):
                 outcome = "failed"
-                return ("failed", answer, {})
+                return ("failed", answer, extras)
             if notes:
                 # Say what was refused or stopped early, even when the model's
                 # own final content is empty. A run that quietly skipped part of
@@ -1453,7 +1486,7 @@ async def run_agent(sched) -> tuple[str, str, dict]:
             # and the model used one in 25 of 36 replies anyway, so a report that
             # lands in the owner's Discord is cleaned on the way out.
             from agent_routing import scrub_long_dashes
-            return (outcome, scrub_long_dashes(answer), {})
+            return (outcome, scrub_long_dashes(answer), extras)
         except agent_access.ApprovalRequired:
             # Unreachable today: effective_mode never gives a schedule "ask".
             # Kept so that if it ever becomes reachable the owner is told the

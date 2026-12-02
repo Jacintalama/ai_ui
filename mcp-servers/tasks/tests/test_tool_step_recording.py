@@ -34,6 +34,25 @@ async def test_a_tool_call_is_recorded(monkeypatch):
     assert calls[0]["status"] == agent_activity.STEP_OK
 
 
+async def test_a_shared_server_call_is_stored_as_the_tool_it_ran(monkeypatch):
+    """Every shared-server call arrives as call_tool, which says nothing
+    about what ran: 127 of 257 cron steps (2026-11-18 to 12-02) were stored
+    that way, so which app a run used could not be counted (2026-12-02)."""
+    calls = _recorded(monkeypatch)
+    await agent_runner._record_step(
+        "run-1", "agent-nora", "me@example.com",
+        {"function": {"name": "call_tool", "arguments":
+                      '{"tool_name": "own-notion_notion-search",'
+                      ' "arguments": {}}'}},
+        ToolOutcome())
+    await agent_runner._record_step(
+        "run-1", "agent-nora", "me@example.com",
+        {"function": {"name": "call_tool", "arguments": "{}"}},
+        ToolOutcome())
+    assert [c["tool"] for c in calls] == ["own-notion_notion-search",
+                                         "call_tool"]
+
+
 async def test_a_handoff_records_the_resolved_agent_id(monkeypatch):
     """The id run_handoff resolved, not the name the model typed. The column
     is meant to join against agent_run.agent_id, and this table stores no
