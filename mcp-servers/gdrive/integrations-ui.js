@@ -129,6 +129,27 @@
     }).catch(function() {});
   }
 
+  // The signed-in address, asked of Open WebUI when the page does not have
+  // it yet. Resolves null when nobody is signed in (no token, or a token
+  // Open WebUI refuses), so a caller can stop waiting rather than say
+  // "Checking" for ever (2026-12-02). Never resolves the placeholder.
+  function aiuiResolveEmail() {
+    var known = getEffectiveEmail();
+    if (aiuiEmailIsKnown(known)) return Promise.resolve(known);
+    var token = null;
+    try { token = localStorage.getItem('token'); } catch (e) {}
+    if (!token) return Promise.resolve(null);
+    return fetch('/api/v1/auths/', {
+      headers: { 'Authorization': 'Bearer ' + token }
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !_isEmail(d.email)) return null;
+        _cachedEmail = d.email.trim();
+        return _cachedEmail;
+      })
+      .catch(function () { return null; });
+  }
+
   function syncGmailStateFromServer() {
     var email = getEffectiveEmail();
     // A guess is not an account: asking about the placeholder
@@ -993,6 +1014,9 @@
     // meantime is a card asserting a state it has not checked, which is how a
     // connected Google account flashes as disconnected on every open.
     var connChecked = {};
+    // Nobody is signed in, so there is nobody to ask about. Its own state:
+    // "Connect" would be a guess and "Checking" never ends (2026-12-02).
+    var connSignedOut = {};
     var activeCat = 'All';
     var searchTerm = '';
 
@@ -1135,6 +1159,8 @@
         statusEl.innerHTML = '<span style="color:#666;font-size:11px;">Coming soon</span>';
       } else if (!connChecked[app.id]) {
         statusEl.innerHTML = '<span style="color:#777;font-size:12px;">Checking…</span>';
+      } else if (connSignedOut[app.id]) {
+        statusEl.innerHTML = '<span style="color:#999;font-size:12px;">Sign in to see status</span>';
       } else if (connected && connMeta[app.id]
                  && connMeta[app.id].needs_reconnect) {
         // Three states, not two. Something IS stored and it has a name on
@@ -2085,11 +2111,25 @@
 
     // Only when we know WHOSE account to ask about. The status route
     // takes the address in the query, so asking with the placeholder
-    // returns a confident "not connected" about a live account. Leaving
-    // these unchecked makes the card say "checking", which is true.
-    APPS.filter(function (a) {
-      return a.real && !a.token && aiuiEmailIsKnown(email);
-    }).forEach(function (app) {
+    // returns a confident "not connected" about a live account. When the
+    // page does not have the address yet it asks Open WebUI; when nobody
+    // is signed in the card says so. It used to wait for an address that
+    // never came, and said "Checking" for ever (2026-12-02).
+    aiuiResolveEmail().then(function (who) {
+      if (who) email = who;
+      APPS.filter(function (a) { return a.real && !a.token; })
+        .forEach(function (app) {
+          if (who) return checkGoogle(app);
+          connChecked[app.id] = true;
+          connSignedOut[app.id] = true;
+          renderGrid();
+        });
+    });
+
+    function checkGoogle(app) {
+      // Never with the placeholder. aiuiResolveEmail does not return it;
+      // this keeps that true where the address is actually used.
+      if (!aiuiEmailIsKnown(email)) return;
       var apis = app.apis || [app.api];
       Promise.all(apis.map(function (api) {
         return fetch(api + '/auth/google/status?user_email=' + encodeURIComponent(email))
@@ -2121,7 +2161,7 @@
             .catch(function () {});
         }
       });
-    });
+    }
 
     overlay.appendChild(modal);
     overlay.addEventListener('click', function (e) { if (e.target === overlay) { overlay.remove(); activeIntModal = null; } });

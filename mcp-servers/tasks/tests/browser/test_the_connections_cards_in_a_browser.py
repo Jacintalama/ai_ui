@@ -67,6 +67,7 @@ HARNESS = """
     var connPartial = window.__partial || {};
     var connChecked = window.__checked || {};
     var connMeta = window.__meta || {};
+    var connSignedOut = window.__signedOut || {};
     function openTokenPanel() { window.__clicked = 'token'; }
     function unifiedConnect() { window.__clicked = 'google'; }
     function askConfirm() { window.__clicked = 'confirm'; }
