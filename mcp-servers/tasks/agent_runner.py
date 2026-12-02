@@ -1134,6 +1134,12 @@ async def _chat(token: str, model: str, messages: list[dict],
                         and outcome.status == agent_activity.STEP_OK
                         and name not in usage.ran):
                     usage.ran.append(name)
+                # And what was refused, so a cron refused twice in a row
+                # can say how to fix it (2026-12-02).
+                if (usage is not None
+                        and outcome.status == agent_activity.STEP_REFUSED
+                        and label not in usage.refused):
+                    usage.refused.append(label)
                 if isinstance(result, str) and len(result) > TOOL_RESULT_EXCERPT_CHARS:
                     result = (
                         result[:TOOL_RESULT_EXCERPT_CHARS]
@@ -1447,6 +1453,8 @@ async def run_agent(sched) -> tuple[str, str, dict]:
             # here on: a run that failed after using its tools still used them.
             used = await used_line_for_run(sched.user_email, tools or [], usage)
             extras = {"used": used} if used else {}
+            if usage.refused:
+                extras["refused"] = list(usage.refused)
             if not answer and not notes:
                 outcome = "failed"
                 return ("failed", "The agent returned an empty answer.", extras)
