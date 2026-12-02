@@ -306,3 +306,19 @@ def test_an_oauth_app_opens_a_sign_in_instead_of_asking_for_a_token(page):
     assert "sign in" in _row(page, "jira").locator(".conn-where").inner_text()
     assert _row(page, "jira").locator(".conn-form input").count() == 0
     assert any("/oauth/start" in c["url"] for c in page.sent), page.sent
+
+
+def test_google_opens_the_signed_in_connect_and_names_nobody(page):
+    """The Google row opened "/auth/google/start?user_email=..." from
+    2026-10-29 on. Nothing serves that path (live on 2026-12-02 it drew
+    Open WebUI's own page), and the start route refuses an address on the
+    URL anyway: naming the account in the link is the hole it was closed
+    for. It opens what the Connections dialog opens, /gmail/auth/google/link,
+    which takes the person from the session and marks this browser as the
+    one the consent must come back to."""
+    page.evaluate("() => { window.open = (u) => { window.__opened = u;"
+                  " return null; }; }")
+    page.click('#connections-list [data-provider="__google__"]'
+               ' button[data-conn]')
+    opened = page.evaluate("() => window.__opened")
+    assert opened == "/gmail/auth/google/link?connect=all", opened

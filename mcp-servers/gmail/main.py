@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import crypto_utils  # encrypt OAuth tokens at rest (AIUI_FERNET_KEY)
+import connect_lock
 import oauth_state  # verify signed OAuth state (owner identity)
 import account_identity  # an account is keyed by its address, never its id
 from draft_builder import build_draft_raw, build_draft_raw_with_attachment
@@ -323,8 +324,9 @@ async def auth_start(state: str = "", connect: str = "gmail"):
     if not owner:
         return _bad_link_page()
     unified = owner.startswith(UNIFIED_PREFIX)
-    return RedirectResponse(_google_url(
-        ALL_SCOPES if (unified or connect == "all") else SCOPES, state))
+    return connect_lock.arm(RedirectResponse(_google_url(
+        ALL_SCOPES if (unified or connect == "all") else SCOPES, state)),
+        state)
 
 
 @app.get("/auth/google/link")
@@ -353,12 +355,12 @@ async def auth_link(request: Request, connect: str = "all"):
         # state, which is the hole this endpoint exists to close.
         return HTMLResponse(_connect_failed_page(
             "This server cannot start a connect right now."), status_code=500)
-    return RedirectResponse(_google_url(
-        ALL_SCOPES if connect == "all" else SCOPES, state))
+    return connect_lock.arm(RedirectResponse(_google_url(
+        ALL_SCOPES if connect == "all" else SCOPES, state)), state)
 
 
 @app.get("/auth/google/callback")
-async def auth_callback(code: str, state: str = ""):
+async def auth_callback(request: Request, code: str, state: str = ""):
     # The state must carry a signature this server made. It used to accept
     # `all::<address>` unsigned, and an unsigned address as a fallback, which
     # meant the person a consent was stored against was chosen by whoever
@@ -366,6 +368,12 @@ async def auth_callback(code: str, state: str = ""):
     owner = oauth_state.verify_state(state) if state else None
     if not owner:
         return _bad_link_page()
+    # And it must come back to the browser that started it
+    # (connect_lock.py), or a forwarded approval link attaches whoever
+    # approved it to this account.
+    if not connect_lock.passes(request, state):
+        return HTMLResponse(_connect_failed_page(
+            connect_lock.OTHER_BROWSER), status_code=400)
     unified = owner.startswith(UNIFIED_PREFIX)
     user_email = owner[len(UNIFIED_PREFIX):] if unified else owner
     # Every path converges here, including the signed state the Discord and
