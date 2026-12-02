@@ -1,9 +1,10 @@
 """The OTHER surface that draws the Connections list: the modal's cards.
 
 The Agents page has rows (test_the_connections_list_in_a_browser.py).
-Open WebUI has this: a grid of cards in integrations-ui.js, with four
-states instead of three, because a card can also say "Coming soon" for an
-app with no connector behind it. Nothing had ever rendered them either.
+Open WebUI has this: a grid of cards in integrations-ui.js. Nothing had
+ever rendered them either. It used to hold placeholders too, cards saying
+"Coming soon" for an app with no connector behind it; they were removed on
+2026-12-02, and a card the server cannot connect is left out.
 
 The real APPS array, iconEl, the slot constants and makeCard are lifted
 out of the shipped file by name, the way the step panel's test does it.
@@ -101,8 +102,7 @@ def cards(browser):
     # purpose to hold that state down.
     checked = {a: True for a in ("google", "clickup", "trello", "airtable",
                                  "hubspot", "github", "n8n", "zapier",
-                                 "jira", "dropbox", "stripe", "linkedin",
-                                 "facebook", "x")}
+                                 "jira", "dropbox", "linkedin")}
     state = {
         "__state": {"trello": True, "github": True, "clickup": True,
                     "google": False},
@@ -205,10 +205,8 @@ def test_a_card_says_nothing_about_connecting_until_the_server_answered(cards):
 
 def test_no_card_offers_a_connect_without_a_provider_behind_it(cards):
     """A Connect that opens a form for a provider the server does not know
-    is a dead end, and five of these cards are one line away from being
-    exactly that."""
-    offered = [i for i in cards.evaluate("() => window.__apps")
-               if "Coming soon" not in _said(cards, i)]
+    is a dead end."""
+    offered = cards.evaluate("() => window.__apps")
     unbacked = sorted(set(offered) - set(C.PROVIDERS) - {"google"})
     assert unbacked == [], (
         "these cards offer a connect with no entry in connections.PROVIDERS: "
@@ -222,33 +220,105 @@ def test_jira_is_no_longer_coming_soon(cards):
     assert "Connect" in _said(cards, "jira")
 
 
-def test_coming_soon_is_exactly_the_cards_with_no_connector(cards):
-    """READ OFF THE FILE, both ways round, rather than listed here.
-
-    This named the apps by hand and went red twice in one afternoon:
-    Dropbox shipped and left the list, then LinkedIn shipped an hour later
-    and the test still expected it to say Coming soon. The panel is the
-    thing that decides, so the panel is what this reads: every card
-    without `real` says Coming soon, and every card with it does not.
-    """
+def test_no_card_is_a_placeholder(cards):
+    """2026-12-02: "remove all placeholder... the done is dont remove... we
+    added custom so they can able to connect their own". X, Facebook and
+    Stripe said Coming soon with nothing behind them; anything not built is
+    reached through Add your own MCP server now. Every card is a real one,
+    backed by a provider, and none says Coming soon."""
     ids = cards.evaluate("() => window.__apps")
     real = set(cards.evaluate("() => window.__real"))
-    assert real, "no card is real, so this would pass vacuously"
-    assert set(ids) - real, "every card is real, so this would pass vacuously"
+    assert set(ids) == real, "placeholders: " + ", ".join(sorted(set(ids) - real))
     for app_id in ids:
-        said = _said(cards, app_id)
-        if app_id in real:
-            assert "Coming soon" not in said, app_id
-        else:
-            assert "Coming soon" in said, app_id
+        assert "Coming soon" not in _said(cards, app_id), app_id
+        assert app_id == "google" or app_id in C.PROVIDERS, app_id
+    for gone in ("x", "facebook", "stripe"):
+        assert gone not in ids, gone
 
 
-def test_a_card_nobody_can_connect_is_dimmed(cards):
-    """The status line is 11px. The opacity is what carries that at a
-    glance, across a grid of sixteen."""
-    assert _card(cards, "stripe").evaluate(
-        "e => e.style.opacity") == "0.45"
-    assert _card(cards, "trello").evaluate("e => e.style.opacity") in ("", "1")
+# --- a card this server cannot connect (2026-12-02) -----------------------
+#
+# Live /connections said LinkedIn and Outlook have no sign-in set up here
+# and nothing to paste, and their panel said only "not set up on this
+# server yet". The rule is lifted from the shipped file and run on what
+# the server says, so the cards come back on their own once it can.
+
+def _lift_rules():
+    src = JS.read_text(encoding="utf-8")
+
+    def fn(name):
+        start = src.index("    function " + name + "(")
+        return src[start:src.index("\n    }\n", start) + 6]
+
+    start = src.index("    var APPS = [")
+    apps = src[start:src.index("\n    ];\n", start) + 7]
+    cats = next(line.strip() for line in src.splitlines()
+                if line.strip().startswith("var CATS = "))
+    return (apps + "\n" + cats + "\n" + fn("cannotConnect") + "\n"
+            + fn("catsWithCards"))
+
+
+@pytest.fixture
+def rules(browser):
+    pg = browser.new_page()
+    pg.set_content("<!doctype html><html><body><script>"
+                   "window.__check = function (meta, state) {"
+                   "  var GMAIL_API = '/gmail', CALENDAR_API = '/calendar',"
+                   "      GDRIVE_API = '/gdrive';"
+                   "  var connMeta = meta, connState = state;\n"
+                   + _lift_rules() +
+                   "\n  return { hidden: APPS.filter(cannotConnect)"
+                   "    .map(function (a) { return a.id; }),"
+                   "    cats: catsWithCards() };"
+                   "};</script></body></html>")
+    yield pg
+    pg.close()
+
+
+def _check(pg, meta, state=None):
+    return pg.evaluate("([m, s]) => window.__check(m, s)", [meta, state or {}])
+
+
+NOTHING = {"oauth": False, "fields": []}
+PASTE = {"oauth": False, "fields": [{"name": "token"}]}
+
+
+def test_a_card_with_no_sign_in_and_nothing_to_paste_is_left_out(rules):
+    got = _check(rules, {"linkedin": NOTHING, "outlook": NOTHING,
+                         "hubspot": PASTE,
+                         "notion": {"oauth": True, "fields": []},
+                         "dropbox": {"oauth": True, "fields": []}})
+    assert sorted(got["hidden"]) == ["linkedin", "outlook"]
+
+
+def test_one_already_connected_stays_so_it_can_be_disconnected(rules):
+    got = _check(rules, {"linkedin": NOTHING}, {"linkedin": True})
+    assert got["hidden"] == []
+
+
+def test_an_app_the_server_has_not_described_is_kept(rules):
+    """Google has no entry in /connections, and a failed fetch describes
+    nothing: neither is a reason to drop a card."""
+    assert _check(rules, {})["hidden"] == []
+
+
+def test_a_category_with_nothing_left_in_it_has_no_tab(rules):
+    """LinkedIn is the only Social card; with it left out, a Social tab
+    would open onto an empty grid."""
+    got = _check(rules, {"linkedin": NOTHING})
+    assert "Social" not in got["cats"]
+    assert {"All", "Productivity", "Tools & Automation",
+            "Platform"} <= set(got["cats"])
+    assert "Social" in _check(rules, {"linkedin": PASTE})["cats"]
+
+
+def test_the_grid_and_the_tabs_use_the_rule():
+    """The statements themselves, in renderGrid, not just a name somewhere."""
+    src = JS.read_text(encoding="utf-8")
+    start = src.index("    function renderGrid(")
+    body = src[start:src.index("\n    }\n", start)]
+    assert body.count("if (cannotConnect(a)) return false;") == 1
+    assert body.count("var shown = catsWithCards();") == 1
 
 
 # --- a vendor's own words ------------------------------------------------
@@ -288,8 +358,8 @@ def dialog(browser):
     pg.set_default_timeout(5000)
     ids = ("google", "clickup", "trello", "airtable", "github", "n8n",
            "dropbox", "vercel", "notion", "hubspot", "zapier", "jira",
-           "stripe", "x", "facebook", "linkedin", "outlook", "todoist",
-           "asana", "linear", "monday", "calendly", "figma")
+           "linkedin", "outlook", "todoist", "asana", "linear", "monday",
+           "calendly", "figma")
     labels = {"google": "ralphbenitez32@gmail.com", "clickup": "ralph",
               "trello": "ralphbenitez1", "airtable": "aiui.teams@gmail.com",
               "github": "aiuiteams-hub", "n8n": "n8n",
