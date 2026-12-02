@@ -195,6 +195,11 @@ class TurnUsage:
     #: the line under the answer names the app ("Used your Notion") instead
     #: of the whole server ("Used the web"). 2026-12-01.
     called: list = field(default_factory=list)
+    #: The platform's own tool methods this turn ran, by name, so the line
+    #: names only the tools that ran rather than every one Jev picked
+    #: ("Used your agents and your Notion" with no agent tool run).
+    #: 2026-12-02.
+    ran: list = field(default_factory=list)
 
     def add(self, model: str, usage: object) -> None:
         # "Costs nothing", which is ":free" only. A pool id that costs money

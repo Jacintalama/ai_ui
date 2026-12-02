@@ -120,15 +120,19 @@ def proxy_places(called, own_labels=None) -> list:
     return out
 
 
-def used_line_for(tools, called, own_labels=None) -> str:
-    """The line left under an answer, from what was picked and, for the
-    shared tool server, what it actually ran (2026-12-01: a Notion answer
-    read "Used the web"). A shared server that ran nothing is not claimed."""
+def used_line_for(tools, called, own_labels=None, ran=None) -> str:
+    """The line left under an answer, from what actually ran: the shared
+    tool server by the calls it made (2026-12-01: a Notion answer read
+    "Used the web"), and the platform's own tools by `ran`, the ids of
+    those whose methods ran (2026-12-02: the same answer read "Used your
+    agents and your Notion" because Jev had picked the agents tool too).
+    `ran` None means the caller could not tell (a turn held for approval,
+    a lookup that failed), and then a picked tool is named, as before."""
     labels = []
     for tool in tools or []:
         if tool == PROXY:
             labels.extend(proxy_places(called, own_labels))
-        else:
+        elif ran is None or tool in ran:
             labels.append(label_for(tool))
     where = _join(labels)
     return ("Used %s" % where) if where else ""

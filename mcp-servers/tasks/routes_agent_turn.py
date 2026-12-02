@@ -59,7 +59,7 @@ from agent_runner import (CHANNEL_HTTP_TIMEOUT_SECONDS,
                           CHAT_TOKEN_TTL_SECONDS, FREE_POOL_EXHAUSTED,
                           ROUTER_EXHAUSTED, _chat, _list_agents,
                           _owui_user_id_for, _post_chat)
-from agent_tools import execute_tool_call
+from agent_tools import execute_tool_call, tools_that_ran
 from db import session
 from models import BotState
 from owui_token import mint_owui_token, session_stamp_for
@@ -323,6 +323,23 @@ OWN_NOTES_SECONDS = 60.0
 OWN_NOTES_PEOPLE = 500
 #: email -> (when read, the note or None)
 _OWN_NOTES: dict = {}
+
+
+async def _tools_that_ran(methods, tool_ids) -> set | None:
+    """Which of a turn's tools ran, from the native methods it called, for
+    the line under the answer. None when the turn did not say (one held
+    for approval) or the read failed: the line then names what was picked,
+    as it did before. Never raises."""
+    if methods is None:
+        return None
+    if not methods:
+        return set()
+    try:
+        return await tools_that_ran(methods, tool_ids)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not tell which tools ran; the line names "
+                       "what was picked", exc_info=True)
+        return None
 
 
 async def _own_labels(email: str, called) -> dict:
@@ -596,7 +613,7 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
             agent_memory.schedule_reflection(
                 user_email, agent, token, _last_user_text(messages), answer)
             return {"answer": answer, "notes": notes,
-                    "used": list(usage.called)}
+                    "used": list(usage.called), "ran": list(usage.ran)}
         except agent_access.ApprovalRequired as err:
             outcome = STATUS_WAITING
             return _pending_payload(user_email, agent_id, err)
@@ -618,10 +635,11 @@ async def turn(body: TurnIn,
     # own job was.
     out = await _run_turn(body.user_email, body.agent_id,
                           list(body.messages), brief=True)
-    # `used` is for the main chat's line under an answer; the bots' answer
-    # keeps the shape it always had.
+    # `used` and `ran` are for the main chat's line under an answer; the
+    # bots' answer keeps the shape it always had.
     if isinstance(out, dict):
         out.pop("used", None)
+        out.pop("ran", None)
     return out
 
 
@@ -2361,11 +2379,14 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
         # shared tool server is named by what it ran (2026-12-01: a Notion
         # answer said "Used the web").
         used = turn.pop("used", None) or []
+        # And the platform's own tools by which of them ran (2026-12-02: a
+        # Notion answer said "Used your agents and your Notion").
+        ran = await _tools_that_ran(turn.pop("ran", None), picked)
         return _reply([turn], queue=[], marker="",
                       status=agent_progress.used_line_for(
                           shown_tools if plan and plan.get("skills")
                           else picked, used,
-                          await _own_labels(body.user_email, used)))
+                          await _own_labels(body.user_email, used), ran))
     except Exception:                                       # noqa: BLE001
         logger.warning("the main chat's assistant could not answer; the free "
                        "model answers instead", exc_info=True)
