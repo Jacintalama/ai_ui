@@ -314,7 +314,8 @@ async def finish_run(run_id: str | None, status: str,
                         "escalation = COALESCE(:escalation, escalation), "
                         "prompt_tokens = :prompt_tokens, "
                         "completion_tokens = :completion_tokens, "
-                        "cost_usd = :cost_usd "
+                        "cost_usd = :cost_usd, "
+                        "rounds = :rounds "
                         "WHERE id = :id "
                         "RETURNING agent_id, user_email"),
                     {"id": run_id, "status": status,
@@ -322,7 +323,8 @@ async def finish_run(run_id: str | None, status: str,
                      "escalation": usage.escalation,
                      "prompt_tokens": usage.prompt_tokens,
                      "completion_tokens": usage.completion_tokens,
-                     "cost_usd": usage.cost_usd})
+                     "cost_usd": usage.cost_usd,
+                     "rounds": usage.rounds})
             row = result.first()
             await s.commit()
         if row is not None:

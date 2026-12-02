@@ -93,6 +93,41 @@ FINAL_ROUND_PROMPT = (
 #: cannot be given the same slack.
 MAX_TOOL_ITERATIONS = 8
 
+#: Said to a turn that has tools (2026-12-02). Each round resends the brief
+#: and every earlier result, and models called independent tools one at a
+#: time: an inbox cron ran search_emails, list_important_emails and
+#: list_recent_emails in three rounds, and cron runs with tools averaged 20k
+#: prompt tokens against 3.8k without. Not in the brief, which rides on
+#: every turn and has a length cap for that reason; here it costs only the
+#: turns where it can save a round. tasks.agent_run.rounds shows the effect.
+TOOLS_TOGETHER = ("When you need several things that do not depend on each "
+                  "other, ask for all of those tools in the same step, not "
+                  "one after another.")
+
+
+def with_tools_together(messages: list, tool_ids) -> list:
+    """`messages` with TOOLS_TOGETHER as its own system line, right after the
+    leading system line(s) (the brief), when the turn has tools. The brief
+    itself is left exactly as it was, and a turn with no brief in front gets
+    nothing: every real caller sends one, and an agent on a pipe has its own
+    instructions put in front of everything later, which must stay first.
+    A new list; the caller's is not changed. Said once: a turn resumed after
+    approval already has it."""
+    convo = list(messages or [])
+    if not tool_ids:
+        return convo
+    if any(isinstance(m, dict) and m.get("content") == TOOLS_TOGETHER
+           for m in convo):
+        return convo
+    lead = 0
+    while (lead < len(convo) and isinstance(convo[lead], dict)
+           and convo[lead].get("role") == "system"):
+        lead += 1
+    if lead == 0:
+        return convo
+    return (convo[:lead] + [{"role": "system", "content": TOOLS_TOGETHER}]
+            + convo[lead:])
+
 #: A channel is somebody waiting at a keyboard, not a cron entry. The
 #: schedule path's five rounds at 240 seconds each is a 20 minute worst
 #: case, which is fine at 3am and absurd in a Discord window. The 60 second
@@ -794,7 +829,7 @@ async def _chat(token: str, model: str, messages: list[dict],
     `usage` collects which model answered, why it moved and what it cost,
     for the caller to write with the run.
     """
-    convo = list(messages)
+    convo = with_tools_together(messages, tool_ids)
     # What this message needs, found before the model is asked anything.
     #
     # Only for the proxy. Every other tool is declared to the model
