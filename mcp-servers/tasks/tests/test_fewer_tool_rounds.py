@@ -55,8 +55,8 @@ ASK = {"role": "user", "content": "summarise my inbox"}
 
 def test_a_turn_with_tools_is_asked_to_call_independent_ones_together():
     out = agent_runner.with_tools_together([BRIEF, ASK], ["gmail"])
-    assert out[0]["content"] == (
-        "You are Ada.\n\n" + agent_runner.TOOLS_TOGETHER)
+    assert out == [BRIEF, {"role": "system",
+                           "content": agent_runner.TOOLS_TOGETHER}, ASK]
     assert agent_runner.TOOLS_TOGETHER == (
         "When you need several things that do not depend on each other, "
         "ask for all of those tools in the same step, not one after "
@@ -74,10 +74,21 @@ def test_a_resumed_turn_is_not_told_twice():
     assert agent_runner.with_tools_together(once, ["gmail"]) == once
 
 
-def test_with_no_system_line_one_is_put_first():
-    out = agent_runner.with_tools_together([ASK], ["gmail"])
-    assert out == [{"role": "system",
-                    "content": agent_runner.TOOLS_TOGETHER}, ASK]
+def test_with_no_brief_in_front_nothing_is_added():
+    """An agent on a pipe gets its own instructions put in front later, and
+    they must stay first (test_agent_on_pipe). Every real caller sends a
+    brief, so this costs nothing real."""
+    assert agent_runner.with_tools_together([ASK], ["gmail"]) == [ASK]
+
+
+def test_the_brief_itself_is_not_changed():
+    """The brief is pinned elsewhere (test_agent_free_fallback): the line
+    goes right after the leading system lines, as its own line."""
+    two = [BRIEF, {"role": "system", "content": "Recall."}, ASK]
+    out = agent_runner.with_tools_together(two, ["gmail"])
+    assert out[:2] == two[:2]
+    assert out[2] == {"role": "system", "content": agent_runner.TOOLS_TOGETHER}
+    assert out[3] == ASK
 
 
 async def test_the_loop_sends_it():

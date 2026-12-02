@@ -106,24 +106,27 @@ TOOLS_TOGETHER = ("When you need several things that do not depend on each "
 
 
 def with_tools_together(messages: list, tool_ids) -> list:
-    """`messages` with TOOLS_TOGETHER added to its system line when the turn
-    has tools, or put first when there is none. A new list; the caller's is
-    not changed. Said once: a turn resumed after approval already has it."""
+    """`messages` with TOOLS_TOGETHER as its own system line, right after the
+    leading system line(s) (the brief), when the turn has tools. The brief
+    itself is left exactly as it was, and a turn with no brief in front gets
+    nothing: every real caller sends one, and an agent on a pipe has its own
+    instructions put in front of everything later, which must stay first.
+    A new list; the caller's is not changed. Said once: a turn resumed after
+    approval already has it."""
     convo = list(messages or [])
     if not tool_ids:
         return convo
-    first = convo[0] if convo else None
-    if (isinstance(first, dict) and first.get("role") == "system"
-            and isinstance(first.get("content"), str)):
-        if TOOLS_TOGETHER in first["content"]:
-            return convo
-        convo[0] = {**first,
-                    "content": first["content"] + "\n\n" + TOOLS_TOGETHER}
-        return convo
-    if any(isinstance(m, dict) and TOOLS_TOGETHER in str(m.get("content"))
+    if any(isinstance(m, dict) and m.get("content") == TOOLS_TOGETHER
            for m in convo):
         return convo
-    return [{"role": "system", "content": TOOLS_TOGETHER}] + convo
+    lead = 0
+    while (lead < len(convo) and isinstance(convo[lead], dict)
+           and convo[lead].get("role") == "system"):
+        lead += 1
+    if lead == 0:
+        return convo
+    return (convo[:lead] + [{"role": "system", "content": TOOLS_TOGETHER}]
+            + convo[lead:])
 
 #: A channel is somebody waiting at a keyboard, not a cron entry. The
 #: schedule path's five rounds at 240 seconds each is a 20 minute worst
