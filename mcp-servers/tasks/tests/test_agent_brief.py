@@ -447,3 +447,21 @@ def test_the_other_agents_are_still_named_for_an_asker():
     said = agent_brief.build(_picked("Iris", ["gdrive", "colleague"]),
                              ["Iris", "Kai", "Nora"], now=WHEN)["content"]
     assert "Kai" in said and "Nora" in said
+
+
+# --- fewer tool rounds (2026-12-02) ------------------------------------------
+
+TOGETHER = ("When you need several things that do not depend on each other, "
+            "ask for all of those tools in the same step, not one after "
+            "another.")
+
+
+def test_the_brief_asks_for_independent_tools_together():
+    """Each round resends the brief and every earlier result. An inbox cron
+    called three independent email listings in three rounds, and a run
+    with tools averaged 20k prompt tokens against 3.8k without."""
+    assert TOGETHER in agent_brief._tools_sentence(ADA)
+    narrowed = dict(ADA, meta={"toolIds": ["gmail"], "toolScope": "picked"})
+    assert TOGETHER in agent_brief._tools_sentence(narrowed)
+    content = agent_brief.build(ADA, [], now=WHEN)["content"]
+    assert content.count(TOGETHER) == 1

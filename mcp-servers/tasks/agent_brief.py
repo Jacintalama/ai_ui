@@ -132,7 +132,13 @@ def _tools_sentence(agent: dict) -> str:
     base = ("When they ask about their own things, use a tool and answer "
             "from what it returns. Never state a number or a name you have "
             "not looked up. Never describe what you could do instead of "
-            "doing it: if you can check, check, then say what you found.")
+            "doing it: if you can check, check, then say what you found. "
+            # Each round resends this brief and every earlier result, and
+            # independent tools called one at a time cost a round each
+            # (2026-12-02: 20k prompt tokens with tools against 3.8k).
+            "When you need several things that do not depend on each "
+            "other, ask for all of those tools in the same step, not one "
+            "after another.")
     own = _own_tools(agent)
     if own is None:
         return "You have tools that read this person's real account. " + base
