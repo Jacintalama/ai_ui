@@ -125,7 +125,7 @@ def test_a_muted_crons_run_is_stored_read_unless_it_broke():
 
 def test_the_insert_writes_the_rows_unread_not_a_constant():
     src = " ".join(inspect.getsource(scheduler._record_run).split())
-    assert ":result, :unread)" in src
+    assert ":result, :unread" in src
     assert ":result, true)" not in src
 
 

@@ -525,6 +525,10 @@ async def _finalize_run(sched: Schedule) -> None:
     started_at = datetime.now(timezone.utc)
     try:
         status, result, extras = await _run_scheduled_task(sched)
+        # Which apps the run used (2026-12-02): kept on the run and shown
+        # under the Discord or Slack delivery, never sent on as a field.
+        extras = dict(extras or {})
+        used = str(extras.pop("used", "") or "")
         # The agent's "nothing here needs you" mark comes out before the
         # answer is stored, shown or delivered anywhere (cron_quiet).
         result, quiet = cron_quiet.split(result)
@@ -532,7 +536,8 @@ async def _finalize_run(sched: Schedule) -> None:
         # the output the person will open (cron_email, migration 074).
         if getattr(sched, "email_me", False) is True:
             result = await _email_answer(sched, status, result)
-        await _keep_run(sched, status, result, started_at, quiet=quiet)
+        await _keep_run(sched, status, result, started_at, quiet=quiet,
+                        used=used)
         async with session() as s:
             await s.execute(
                 update(Schedule).where(Schedule.id == sched.id).values(
@@ -552,7 +557,8 @@ async def _finalize_run(sched: Schedule) -> None:
         if delivery_channel:
             platform = getattr(sched, "delivery_platform", "discord") or "discord"
             await _deliver_result(delivery_channel, platform, sched.name, status,
-                                  result, str(sched.id), extras=extras)
+                                  with_used_line(result, used), str(sched.id),
+                                  extras=extras)
     except Exception as exc:  # noqa: BLE001
         logger.error("schedule run %s failed: %s", sched.id, scrub(str(exc)), exc_info=True)
         # The row somebody will actually go looking for. Before this, a
@@ -573,13 +579,24 @@ async def _finalize_run(sched: Schedule) -> None:
         _IN_FLIGHT.discard(str(sched.id))
 
 
+def with_used_line(result, used: str):
+    """The delivered text, with which apps the run used as its last line,
+    in italics (the same `_x_` in Discord and Slack). Nothing to add to,
+    or nothing used, and the result goes as it was. Pure (2026-12-02).
+    """
+    used = str(used or "").strip()
+    if not result or not used:
+        return result
+    return str(result).rstrip() + "\n\n_" + used + "_"
+
+
 #: How many runs a card shows. Seven is a week of a daily schedule, which
 #: is the question people actually ask of one.
 RUN_HISTORY_SHOWN = 7
 
 
 def run_row(sched, status: str, result, started_at, finished_at,
-            quiet: bool = False) -> dict:
+            quiet: bool = False, used: str = "") -> dict:
     """One finished run, as values. Pure, like `fire_values` below it.
 
     `running` is not a state a history row can be in: the row is written
@@ -602,11 +619,14 @@ def run_row(sched, status: str, result, started_at, finished_at,
             "result": result_for_storage(result),
             # Whether it rings the red number on Cron Jobs (cron_quiet).
             "unread": cron_quiet.arrives_unread(
-                status, quiet, getattr(sched, "notify", None))}
+                status, quiet, getattr(sched, "notify", None)),
+            # "Used your email and your Notion", or None for a run that
+            # used nothing (2026-12-02).
+            "used": (str(used).strip() or None) if used else None}
 
 
 async def _keep_run(sched, status: str, result, started_at,
-                    quiet: bool = False) -> None:
+                    quiet: bool = False, used: str = "") -> None:
     """Record one finished run, and never let that fail the run.
 
     Same rule as `agent_activity.start_run`, which returns None rather
@@ -616,7 +636,8 @@ async def _keep_run(sched, status: str, result, started_at,
     """
     try:
         await _record_run(run_row(sched, status, result, started_at,
-                                  datetime.now(timezone.utc), quiet=quiet))
+                                  datetime.now(timezone.utc), quiet=quiet,
+                                  used=used))
     except Exception:                                       # noqa: BLE001
         logger.warning("could not record the run of schedule %s",
                        getattr(sched, "id", "?"), exc_info=True)
@@ -632,11 +653,12 @@ async def _record_run(values: dict) -> None:
             # its cron is muted (run_row, cron_quiet.arrives_unread).
             text("INSERT INTO tasks.schedule_run "
                  "(id, schedule_id, user_email, started_at, finished_at, "
-                 " status, result, unread) "
+                 " status, result, unread, used) "
                  "VALUES (gen_random_uuid(), CAST(:schedule_id AS UUID), "
                  " :user_email, :started_at, :finished_at, :status, "
-                 " :result, :unread)"),
-            {**values, "unread": bool(values.get("unread", True))})
+                 " :result, :unread, :used)"),
+            {**values, "unread": bool(values.get("unread", True)),
+             "used": values.get("used")})
         await s.commit()
 
 
