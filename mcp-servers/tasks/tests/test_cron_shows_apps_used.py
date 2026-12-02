@@ -238,3 +238,32 @@ async def test_an_email_gets_no_line(finishing):
     await scheduler._finalize_run(_Sched(email_me=True))
     assert finishing["emailed"] == ["Two need a reply."]
     assert finishing["history"][0]["result"] == "Two need a reply."
+
+
+# --- the pages read it ---------------------------------------------------------
+
+import routes_schedules                                     # noqa: E402
+
+
+def test_a_card_run_carries_its_line():
+    row = {"started_at": START, "finished_at": END, "status": "completed",
+           "result": "x", "used": "Used your email"}
+    assert scheduler.shape_run(row)["used"] == "Used your email"
+    assert scheduler.shape_run(dict(row, used=None))["used"] == ""
+
+
+def test_the_card_query_reads_it():
+    src = " ".join(inspect.getsource(scheduler.recent_runs).split())
+    assert "status, result, used" in src, src
+
+
+def test_an_output_carries_its_line():
+    row = {"id": "r1", "schedule_id": "s1", "name": "Inbox",
+           "started_at": START, "finished_at": END, "status": "completed",
+           "result": "x", "unread": True, "used": "Used your Notion"}
+    assert routes_schedules.shape_output(row)["used"] == "Used your Notion"
+    assert routes_schedules.shape_output(dict(row, used=None))["used"] == ""
+
+
+def test_the_outputs_query_reads_it():
+    assert "r.used" in routes_schedules._OUTPUTS_SQL

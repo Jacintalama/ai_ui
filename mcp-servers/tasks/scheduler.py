@@ -684,7 +684,10 @@ def shape_run(row) -> dict:
             "status": status,
             "ok": status == "completed" and finished is not None,
             "seconds": seconds,
-            "result": _get("result")}
+            "result": _get("result"),
+            # Which apps the run used (2026-12-02); "" before the line
+            # existed and for a run that used nothing.
+            "used": _get("used") or ""}
 
 
 async def recent_runs(schedule_id, limit: int = RUN_HISTORY_SHOWN) -> list:
@@ -696,7 +699,7 @@ async def recent_runs(schedule_id, limit: int = RUN_HISTORY_SHOWN) -> list:
     try:
         async with session() as s:
             rows = await s.execute(
-                text("SELECT started_at, finished_at, status, result "
+                text("SELECT started_at, finished_at, status, result, used "
                      "FROM tasks.schedule_run "
                      "WHERE schedule_id = CAST(:sid AS UUID) "
                      "ORDER BY started_at DESC LIMIT :n"),

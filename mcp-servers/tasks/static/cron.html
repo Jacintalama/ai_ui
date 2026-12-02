@@ -595,6 +595,7 @@
     }
     /* Timezone chip, which agent a schedule runs as, and how much that agent
        may do -- same shape, one more small fact on the same summary line. */
+    .sched-used { color: var(--muted); font-size: 12px; }
     .sched-tz, .sched-agent, .sched-mode, .sched-muted, .sched-emailed {
       display: inline-flex; align-items: center; gap: 5px;
       font-size: 12px; color: var(--text-2);
@@ -1595,6 +1596,15 @@
           (when ? `<span>last run ${escapeHtml(when)}</span>` : "");
       } else {
         lastRun = '<span class="muted">No runs yet</span>';
+      }
+
+      // Which apps the last run used (2026-12-02), "Used your email and
+      // your Notion". Escaped: an own server's label is typed by the
+      // person. Runs from before the line say nothing, as before.
+      const lastUsed = (Array.isArray(s.runs) && s.runs[0] && s.runs[0].used)
+        ? String(s.runs[0].used) : "";
+      if (lastUsed) {
+        lastRun += `<span class="sched-used">${escapeHtml(lastUsed)}</span>`;
       }
 
       const tz = s.tz

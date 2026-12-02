@@ -97,6 +97,21 @@ ROWS = [
      "last_run_at": RECENT,
      "last_run_status": "completed",
      "runs": [_run(RECENT, seconds=7)]},
+    # 5: its last run says which apps it used (2026-12-02); the one before
+    # it is older than the line and has none.
+    {"id": "6", "name": "inbox and notion", "prompt": "check both",
+     "cron_expr": "0 7 * * *", "tz": "Asia/Manila", "enabled": True,
+     "run_once": False, "delivery_platform": "", "delivery_channel_id": "",
+     "last_run_at": RECENT, "last_run_status": "completed",
+     "runs": [dict(_run(RECENT), used="Used your email and your Notion"),
+              _run("2026-11-20T07:00:00Z")]},
+    # 6: an own server's label is typed by the person, so it is text.
+    {"id": "7", "name": "hostile label", "prompt": "x",
+     "cron_expr": "0 7 * * *", "tz": "Asia/Manila", "enabled": True,
+     "run_once": False, "delivery_platform": "", "delivery_channel_id": "",
+     "last_run_at": RECENT, "last_run_status": "completed",
+     "runs": [dict(_run(RECENT),
+                   used='Used your <img src=x onerror="window.__pwned=1">')]},
 ]
 
 
@@ -239,3 +254,25 @@ def test_the_strip_did_not_make_the_card_grow_a_page(page):
     row of 9px marks must not undo that."""
     h = card(page, 2).bounding_box()["height"]
     assert h < 320, f"a card is {h}px tall; the strip cost too much"
+
+
+# --- which apps the last run used (2026-12-02) --------------------------------
+
+def test_the_card_says_which_apps_its_last_run_used(page):
+    assert card(page, 5).locator(".sched-used").inner_text() ==         "Used your email and your Notion"
+
+
+def test_a_run_from_before_the_line_draws_as_before(page):
+    for i in range(5):
+        assert card(page, i).locator(".sched-used").count() == 0
+
+
+def test_the_line_on_a_card_is_text_not_markup(page):
+    """On page two: the page shows six cards at a time."""
+    page.locator("#pager-next").click()
+    try:
+        hostile = page.locator(".sched-card", has_text="hostile label")
+        assert "<img" in hostile.locator(".sched-used").inner_text()
+        assert not page.evaluate("window.__pwned")
+    finally:
+        page.locator("#pager-prev").click()

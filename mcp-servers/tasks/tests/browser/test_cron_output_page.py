@@ -311,3 +311,27 @@ def test_the_start_number_is_only_ever_digits(inbox):
     ol = page.locator("#reader .md ol")
     assert ol.get_attribute("start") == "7"
     assert ol.locator("li").count() == 2
+
+
+# --- which apps the run used (2026-12-02) -----------------------------------
+
+def test_the_reader_says_which_apps_the_run_used(inbox):
+    rows = [dict(_out("u1", "a", "Inbox check", "Two unread."),
+                 used="Used your email and your Notion"),
+            _out("u2", "b", "Old run", "Before the line existed.")]
+    page, _ = inbox(rows)
+    page.locator('.row[data-id="u1"]').click()
+    assert page.locator(".reader-used").inner_text() == \
+        "Used your email and your Notion"
+    page.locator('.row[data-id="u2"]').click()
+    assert page.locator(".reader-used").count() == 0
+
+
+def test_the_line_is_text_not_markup(inbox):
+    """An own server's label is typed by the person."""
+    rows = [dict(_out("h1", "a", "Inbox check", "x"),
+                 used='Used your <img src=x onerror="window.__pwned=1">')]
+    page, _ = inbox(rows)
+    page.locator('.row[data-id="h1"]').click()
+    assert "<img" in page.locator(".reader-used").inner_text()
+    assert not page.evaluate("window.__pwned")

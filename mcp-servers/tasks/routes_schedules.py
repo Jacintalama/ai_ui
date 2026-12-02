@@ -318,7 +318,7 @@ OUTPUTS_MAX = 50
 #: either empty or the unread-only filter, both fixed strings.
 _OUTPUTS_SQL = (
     "SELECT r.id, r.schedule_id, s.name, r.started_at, r.finished_at, "
-    "       r.status, r.result, r.unread "
+    "       r.status, r.result, r.unread, r.used "
     "FROM tasks.schedule_run r "
     "JOIN tasks.schedules s ON s.id = r.schedule_id "
     "WHERE s.user_email = :email{unread} "
@@ -406,6 +406,8 @@ def shape_output(row) -> dict[str, Any]:
         "result": str(_get("result") or ""),
         "id": str(_get("id") or ""),
         "unread": bool(_get("unread")),
+        # Which apps the run used (2026-12-02); "" when it said nothing.
+        "used": str(_get("used") or ""),
     }
 
 
