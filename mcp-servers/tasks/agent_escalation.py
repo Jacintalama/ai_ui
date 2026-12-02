@@ -191,6 +191,10 @@ class TurnUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cost_usd: float | None = 0.0
+    #: Completions that answered. Each resends the brief and every
+    #: earlier result, so rounds are what a run with tools costs
+    #: (2026-12-02: 20k prompt tokens with tools, 3.8k without).
+    rounds: int = 0
     #: The shared tool server's tools this turn actually ran, by name, so
     #: the line under the answer names the app ("Used your Notion") instead
     #: of the whole server ("Used the web"). 2026-12-01.
@@ -202,6 +206,7 @@ class TurnUsage:
     ran: list = field(default_factory=list)
 
     def add(self, model: str, usage: object) -> None:
+        self.rounds += 1
         # "Costs nothing", which is ":free" only. A pool id that costs money
         # (the GLMs since 2026-10-19) is priced like any paid completion.
         free = isinstance(model, str) and model.endswith(":free")
