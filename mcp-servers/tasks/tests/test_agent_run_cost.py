@@ -68,7 +68,10 @@ async def test_finishing_with_usage_writes_the_model_the_reason_and_the_cost(db)
     assert "COALESCE(:escalation, escalation)" in sql
     assert params == {"id": "run-1", "status": "completed", "model": "gpt-5.5",
                       "escalation": "build", "prompt_tokens": 2000,
-                      "completion_tokens": 200, "cost_usd": 0.016}
+                      "completion_tokens": 200, "cost_usd": 0.016,
+                      # Rounds since 2026-12-02 (migration 078); none
+                      # were counted on this hand-built usage.
+                      "rounds": 0}
     assert log[-1][0] == "COMMIT"
 
 

@@ -35,3 +35,60 @@ def test_the_migration_adds_the_column_and_can_be_undone():
         encoding="utf-8")
     assert "ADD COLUMN IF NOT EXISTS rounds INTEGER" in up
     assert "DROP COLUMN IF EXISTS rounds" in down
+
+
+# --- asked only on turns that have tools --------------------------------------
+#
+# Not in the brief: the brief rides on every turn, most of which have no
+# tools, and its length is capped for that reason
+# (test_agent_label_echo.test_the_brief_stays_short_enough_to_send_every_turn).
+# Here it costs only the turns where it can save a round.
+
+import json                                                 # noqa: E402
+from unittest.mock import AsyncMock, patch                  # noqa: E402
+
+import agent_runner                                         # noqa: E402
+
+BRIEF = {"role": "system", "content": "You are Ada."}
+ASK = {"role": "user", "content": "summarise my inbox"}
+
+
+def test_a_turn_with_tools_is_asked_to_call_independent_ones_together():
+    out = agent_runner.with_tools_together([BRIEF, ASK], ["gmail"])
+    assert out[0]["content"] == (
+        "You are Ada.\n\n" + agent_runner.TOOLS_TOGETHER)
+    assert agent_runner.TOOLS_TOGETHER == (
+        "When you need several things that do not depend on each other, "
+        "ask for all of those tools in the same step, not one after "
+        "another.")
+    assert BRIEF["content"] == "You are Ada.", "the caller's list is not changed"
+
+
+def test_a_turn_with_no_tools_is_left_alone():
+    assert agent_runner.with_tools_together([BRIEF, ASK], None) == [BRIEF, ASK]
+    assert agent_runner.with_tools_together([BRIEF, ASK], []) == [BRIEF, ASK]
+
+
+def test_a_resumed_turn_is_not_told_twice():
+    once = agent_runner.with_tools_together([BRIEF, ASK], ["gmail"])
+    assert agent_runner.with_tools_together(once, ["gmail"]) == once
+
+
+def test_with_no_system_line_one_is_put_first():
+    out = agent_runner.with_tools_together([ASK], ["gmail"])
+    assert out == [{"role": "system",
+                    "content": agent_runner.TOOLS_TOGETHER}, ASK]
+
+
+async def test_the_loop_sends_it():
+    sent = []
+
+    async def fake_post(payload, token, timeout=None):
+        sent.append(payload)
+        return {"choices": [{"message": {"content": "done"},
+                             "finish_reason": "stop"}]}
+    with patch.object(agent_runner, "_post_chat", new=fake_post):
+        await agent_runner._chat(token="t", model="a", messages=[BRIEF, ASK],
+                                 tool_ids=["gmail"], user_email="a@x.com",
+                                 tool_mode="full")
+    assert agent_runner.TOOLS_TOGETHER in json.dumps(sent[0]["messages"])
