@@ -166,7 +166,7 @@ def test_the_history_row_keeps_the_line():
 
 def test_the_insert_writes_it():
     src = " ".join(inspect.getsource(scheduler._record_run).split())
-    assert "used)" in src and ":used)" in src, src
+    assert ", used" in src and ":used" in src, src
 
 
 def test_the_delivered_text_ends_with_the_line_in_italics():
