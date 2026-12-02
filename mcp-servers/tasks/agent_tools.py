@@ -640,12 +640,17 @@ class ToolOutcome:
     and every tool behaves exactly as it did before this existed.
     """
 
-    __slots__ = ("status", "target_agent_id")
+    __slots__ = ("status", "target_agent_id", "native")
 
     def __init__(self, status: str = agent_activity.STEP_OK,
                  target_agent_id: str | None = None) -> None:
         self.status = status
         self.target_agent_id = target_agent_id
+        #: Whether one of the platform's own tools ran this call (its
+        #: source from public.tool, or the colleague handoff), rather than
+        #: the shared tool server. The line under a main-chat answer names
+        #: only what ran (2026-12-02).
+        self.native = False
 
     def ok(self, sentence: str) -> str:
         self.status = agent_activity.STEP_OK
@@ -841,6 +846,36 @@ async def _load_native_tool_source(
         if content and needle in content:
             return content
     return None
+
+
+def tools_defining(rows, method_names) -> set[str]:
+    """The ids of the tools, among `rows` ((id, content) pairs from
+    public.tool), that define any of these methods, matched the way
+    _load_native_tool_source finds one. Asking a colleague is the colleague
+    tool, which no row's source defines."""
+    names = [str(n) for n in method_names or [] if n]
+    found = {HANDOFF_TOOL_ROW} if HANDOFF_TOOL in names else set()
+    needles = ["def " + n + "(" for n in names if n != HANDOFF_TOOL]
+    for tool_id, content in rows or []:
+        if content and any(needle in content for needle in needles):
+            found.add(tool_id)
+    return found
+
+
+async def tools_that_ran(method_names, tool_ids) -> set[str]:
+    """Which of `tool_ids` define the native methods a turn ran, for the
+    line under a main-chat answer (2026-12-02). One read, only of the
+    turn's own tools. Raises on a failed read; the caller falls back."""
+    names = [str(n) for n in method_names or [] if n]
+    ids = [str(t) for t in tool_ids or [] if t]
+    if not names or not ids:
+        return set()
+    stmt = sql_text(
+        "SELECT id, content FROM public.tool WHERE id IN :ids ORDER BY id"
+    ).bindparams(bindparam("ids", expanding=True))
+    async with session() as s:
+        rows = (await s.execute(stmt, {"ids": ids})).fetchall()
+    return tools_defining([(r[0], r[1]) for r in rows], names)
 
 
 def _filter_supported_kwargs(method, params: dict) -> dict:
@@ -1097,6 +1132,7 @@ async def _execute_tool_call_inner(
                 "This agent has not been given the tool to ask a "
                 "colleague, so nothing was asked.")
         args = arguments_of(tool_call) or {}
+        outcome.native = True
         try:
             return await run_handoff(
                 agent_id or "", user_email,
@@ -1143,6 +1179,7 @@ async def _execute_tool_call_inner(
             # string says: this layer cannot tell a tool reporting a problem
             # in its own words from one answering, and guessing from the words
             # is the mistake this whole change removes.
+            outcome.native = True
             return outcome.ok(
                 await _run_native(source, name, params, user_email, agent_id))
 

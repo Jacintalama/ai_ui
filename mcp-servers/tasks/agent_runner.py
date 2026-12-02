@@ -1122,6 +1122,12 @@ async def _chat(token: str, model: str, messages: list[dict],
                         and (name == "call_tool" or name.startswith(("own-", "my-")))
                         and label not in usage.called):
                     usage.called.append(label)
+                # And which of the platform's own tools ran, by method, so
+                # a tool Jev picked and nothing used is not named.
+                if (usage is not None and outcome.native
+                        and outcome.status == agent_activity.STEP_OK
+                        and name not in usage.ran):
+                    usage.ran.append(name)
                 if isinstance(result, str) and len(result) > TOOL_RESULT_EXCERPT_CHARS:
                     result = (
                         result[:TOOL_RESULT_EXCERPT_CHARS]
