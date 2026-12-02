@@ -204,6 +204,9 @@ class TurnUsage:
     #: ("Used your agents and your Notion" with no agent tool run).
     #: 2026-12-02.
     ran: list = field(default_factory=list)
+    #: The tools this turn asked for and was refused, by name, so a cron
+    #: refused twice in a row can say how to fix it (2026-12-02).
+    refused: list = field(default_factory=list)
 
     def add(self, model: str, usage: object) -> None:
         self.rounds += 1

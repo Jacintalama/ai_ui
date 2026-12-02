@@ -416,6 +416,9 @@
                         border-color: var(--accent-edge); }
     .sched-runs-note { font-size: 12px; color: var(--warn); font-weight: 600; }
 
+    .sched-fix { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin: 10px 0; font-size: 13px; }
+    .sched-fix-text { color: var(--warn); }
     .sched-problem { border-left: 3px solid var(--warn);
       background: var(--warn-wash); border-radius: 0 8px 8px 0;
       padding: 10px 12px; margin: 10px 0; }
@@ -1673,6 +1676,34 @@
       // Oldest left, newest right, the way a status page reads. Server sends
       // newest first, so this reverses a COPY of it.
       const runs = Array.isArray(s.runs) ? s.runs : [];
+
+      // REFUSED TWICE IN A ROW, AND THE FIX (2026-12-02). "Daily email
+      // summary" was refused 11 mornings running for trying to send email
+      // while read only, and the fix was one setting nobody was told about.
+      // Email refused: Email me the answer, one click and no permission
+      // change. Anything else: open the form at Tool access, because
+      // widening what a cron may do is saved on purpose.
+      const lastTwo = runs.slice(0, 2);
+      const refusedTwice = lastTwo.length === 2 && lastTwo.every(
+        (r) => String(r.status || "").toLowerCase() === "refused");
+      const emailRefused = refusedTwice && (lastTwo[0].refused || []).some(
+        (t) => ["send_email", "draft_email", "reply_to_email"].includes(t));
+      const fixKind = !refusedTwice ? ""
+        : emailRefused ? (s.email_me === true ? "email-on" : "email")
+        : "access";
+      const fix = !fixKind ? "" : `<div class="sched-fix">
+           <span class="sched-fix-text">${
+             fixKind === "email"
+               ? "Refused twice in a row: it tried to send email while read only."
+               : fixKind === "email-on"
+                 ? "Refused twice in a row for sending email. Email me the answer is on now, so the next run is emailed to you."
+                 : "Refused twice in a row: it needed to change something and may only read."}</span>
+           ${fixKind === "email"
+             ? '<button class="btn sm primary" type="button" data-act="fix-email">Turn on Email me the answer</button>'
+             : fixKind === "access"
+               ? '<button class="btn sm primary" type="button" data-act="fix-access">Let it make changes</button>'
+               : ""}
+         </div>`;
       let runsRow = "";
       if (runs.length) {
         const marks = runs.slice().reverse().map((r) => {
@@ -1783,6 +1814,7 @@
          ${runsRow}
          ${prompt}
          ${problem}
+         ${fix}
          ${result}
          <div class="sched-actions">
            <button class="btn sm primary" type="button" data-act="run">Run now</button>
@@ -1813,6 +1845,14 @@
       if (outBtn) outBtn.addEventListener("click", () => openOutputs(s.id));
       card.querySelector('[data-act="mute"]').addEventListener("click", () => muteSchedule(s, card));
       card.querySelector('[data-act="edit"]').addEventListener("click", () => startEdit(s));
+      const fixEmail = card.querySelector('[data-act="fix-email"]');
+      if (fixEmail) fixEmail.addEventListener("click", () => turnOnEmailMe(s, card));
+      const fixAccess = card.querySelector('[data-act="fix-access"]');
+      if (fixAccess) fixAccess.addEventListener("click", () => {
+        startEdit(s);
+        const mode = document.getElementById("tool-mode");
+        if (mode) { mode.scrollIntoView({ block: "center" }); mode.focus(); }
+      });
       // The list redraws after every action, so the card being edited is
       // marked again here rather than only when Edit was pressed.
       if (editing && editing.id === s.id) markEditing(card, true);
@@ -2110,6 +2150,24 @@ ${s.prompt || ""}`.toLowerCase().includes(needle);
     window.addEventListener("storage", (e) => {
       if (e.key === EDIT_WANT_KEY && e.newValue) loadSchedules();
     });
+
+    // One click from a cron refused twice for sending email (2026-12-02):
+    // the platform emails the answer, so nothing has to be allowed.
+    async function turnOnEmailMe(s, card) {
+      setCardBusy(card, true);
+      try {
+        const r = await fetch(`${SCHED_API}/${encodeURIComponent(s.id)}`, {
+          method: "PATCH", headers: authHeaders(), credentials: "include",
+          body: JSON.stringify({ email_me: true }),
+        });
+        if (!r.ok) throw new Error(`Could not turn it on (${r.status})`);
+        showToast("Email me the answer is on. The next run is emailed to you.");
+      } catch (err) {
+        showToast(err.message, true);
+        setCardBusy(card, false);
+      }
+      await loadSchedules();
+    }
 
     async function toggleSchedule(s, card) {
       const action = s.enabled ? "disable" : "enable";

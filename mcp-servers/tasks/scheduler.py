@@ -529,6 +529,9 @@ async def _finalize_run(sched: Schedule) -> None:
         # under the Discord or Slack delivery, never sent on as a field.
         extras = dict(extras or {})
         used = str(extras.pop("used", "") or "")
+        # And what was refused, kept on the run so the second refusal in a
+        # row can say how to fix it (2026-12-02).
+        refused = [str(x) for x in (extras.pop("refused", None) or [])]
         # The agent's "nothing here needs you" mark comes out before the
         # answer is stored, shown or delivered anywhere (cron_quiet).
         result, quiet = cron_quiet.split(result)
@@ -537,7 +540,13 @@ async def _finalize_run(sched: Schedule) -> None:
         if getattr(sched, "email_me", False) is True:
             result = await _email_answer(sched, status, result)
         await _keep_run(sched, status, result, started_at, quiet=quiet,
-                        used=used)
+                        used=used, refused=refused)
+        # Said once, on the second refused run in a row, under the Discord
+        # or Slack delivery (the email, if any, already went above).
+        fix_note = ""
+        if status == "refused" and await _refused_streak(sched.id) == 2:
+            fix_note = refused_twice_line(refusal_fix(
+                refused, getattr(sched, "email_me", False) is True))
         async with session() as s:
             await s.execute(
                 update(Schedule).where(Schedule.id == sched.id).values(
@@ -557,7 +566,8 @@ async def _finalize_run(sched: Schedule) -> None:
         if delivery_channel:
             platform = getattr(sched, "delivery_platform", "discord") or "discord"
             await _deliver_result(delivery_channel, platform, sched.name, status,
-                                  with_used_line(result, used), str(sched.id),
+                                  with_note(with_used_line(result, used),
+                                            fix_note), str(sched.id),
                                   extras=extras)
     except Exception as exc:  # noqa: BLE001
         logger.error("schedule run %s failed: %s", sched.id, scrub(str(exc)), exc_info=True)
@@ -590,13 +600,68 @@ def with_used_line(result, used: str):
     return str(result).rstrip() + "\n\n_" + used + "_"
 
 
+#: Gmail methods that send or draft. Refused on a read-only cron, the fix
+#: is Email me the answer: the platform sends it, no permission change.
+EMAIL_SENDS = frozenset({"send_email", "draft_email", "reply_to_email"})
+
+
+def refusal_fix(refused, email_me: bool) -> str:
+    """Which fix a cron refused twice in a row is offered: "email" when it
+    was refused sending or drafting email and Email me is off, else
+    "access" (let it make changes, or change what it asks). Pure."""
+    if not email_me and any(str(t) in EMAIL_SENDS for t in refused or []):
+        return "email"
+    return "access"
+
+
+def refused_twice_line(kind: str) -> str:
+    """The line under the second refused run in a row (2026-12-02)."""
+    if kind == "email":
+        return ("This cron was refused twice in a row: it tried to send "
+                "email while read only. Fix it on Cron Jobs: turn on Email "
+                "me the answer.")
+    return ("This cron was refused twice in a row. Fix it on Cron Jobs: "
+            "let it make changes, or change what it asks.")
+
+
+def with_note(result, note: str):
+    """`result` with `note` as its last paragraph, or as it was. Pure."""
+    note = str(note or "").strip()
+    if not note:
+        return result
+    return (str(result).rstrip() + "\n\n" + note) if result else note
+
+
+async def _refused_streak(schedule_id) -> int:
+    """How many of this cron's newest runs in a row were refused, this
+    one included, looking at the last three. 0 when it cannot tell: the
+    note is a help, never a reason for a run to fail."""
+    try:
+        async with session() as s:
+            rows = (await s.execute(
+                text("SELECT status FROM tasks.schedule_run "
+                     "WHERE schedule_id = CAST(:sid AS UUID) "
+                     "ORDER BY started_at DESC LIMIT 3"),
+                {"sid": str(schedule_id)})).all()
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not read the refusal streak", exc_info=True)
+        return 0
+    streak = 0
+    for (status,) in rows:
+        if status != "refused":
+            break
+        streak += 1
+    return streak
+
+
 #: How many runs a card shows. Seven is a week of a daily schedule, which
 #: is the question people actually ask of one.
 RUN_HISTORY_SHOWN = 7
 
 
 def run_row(sched, status: str, result, started_at, finished_at,
-            quiet: bool = False, used: str = "") -> dict:
+            quiet: bool = False, used: str = "",
+            refused=None) -> dict:
     """One finished run, as values. Pure, like `fire_values` below it.
 
     `running` is not a state a history row can be in: the row is written
@@ -622,11 +687,14 @@ def run_row(sched, status: str, result, started_at, finished_at,
                 status, quiet, getattr(sched, "notify", None)),
             # "Used your email and your Notion", or None for a run that
             # used nothing (2026-12-02).
-            "used": (str(used).strip() or None) if used else None}
+            "used": (str(used).strip() or None) if used else None,
+            # The tools it was refused, comma separated, or None.
+            "refused": ",".join(str(x) for x in refused) if refused else None}
 
 
 async def _keep_run(sched, status: str, result, started_at,
-                    quiet: bool = False, used: str = "") -> None:
+                    quiet: bool = False, used: str = "",
+                    refused=None) -> None:
     """Record one finished run, and never let that fail the run.
 
     Same rule as `agent_activity.start_run`, which returns None rather
@@ -637,7 +705,7 @@ async def _keep_run(sched, status: str, result, started_at,
     try:
         await _record_run(run_row(sched, status, result, started_at,
                                   datetime.now(timezone.utc), quiet=quiet,
-                                  used=used))
+                                  used=used, refused=refused))
     except Exception:                                       # noqa: BLE001
         logger.warning("could not record the run of schedule %s",
                        getattr(sched, "id", "?"), exc_info=True)
@@ -653,12 +721,13 @@ async def _record_run(values: dict) -> None:
             # its cron is muted (run_row, cron_quiet.arrives_unread).
             text("INSERT INTO tasks.schedule_run "
                  "(id, schedule_id, user_email, started_at, finished_at, "
-                 " status, result, unread, used) "
+                 " status, result, unread, used, refused) "
                  "VALUES (gen_random_uuid(), CAST(:schedule_id AS UUID), "
                  " :user_email, :started_at, :finished_at, :status, "
-                 " :result, :unread, :used)"),
+                 " :result, :unread, :used, :refused)"),
             {**values, "unread": bool(values.get("unread", True)),
-             "used": values.get("used")})
+             "used": values.get("used"),
+             "refused": values.get("refused")})
         await s.commit()
 
 
@@ -687,7 +756,9 @@ def shape_run(row) -> dict:
             "result": _get("result"),
             # Which apps the run used (2026-12-02); "" before the line
             # existed and for a run that used nothing.
-            "used": _get("used") or ""}
+            "used": _get("used") or "",
+            # The tools it was refused (2026-12-02), for the card's fix.
+            "refused": [t for t in str(_get("refused") or "").split(",") if t]}
 
 
 async def recent_runs(schedule_id, limit: int = RUN_HISTORY_SHOWN) -> list:
@@ -699,7 +770,7 @@ async def recent_runs(schedule_id, limit: int = RUN_HISTORY_SHOWN) -> list:
     try:
         async with session() as s:
             rows = await s.execute(
-                text("SELECT started_at, finished_at, status, result, used "
+                text("SELECT started_at, finished_at, status, result, used, refused "
                      "FROM tasks.schedule_run "
                      "WHERE schedule_id = CAST(:sid AS UUID) "
                      "ORDER BY started_at DESC LIMIT :n"),
