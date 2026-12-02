@@ -163,15 +163,33 @@ def _button(page, provider):
 
 # --- the list itself -------------------------------------------------------
 
+def _connectable():
+    """The providers this server can connect, read off the same payload the
+    page gets: a sign-in, something to paste, or already connected."""
+    return {c["provider"] for c in _connections_payload()["connections"]
+            if c["connected"] or c["oauth"] or c["fields"]}
+
+
 def test_the_list_holds_a_row_for_every_provider_plus_google(page):
     """Read off the registry, so an app added to connections.PROVIDERS and
     missing from this page fails here rather than being noticed by
     somebody looking for it."""
     rows = page.locator("#connections-list [data-provider]")
-    assert rows.count() == len(C.PROVIDERS) + 1
+    assert rows.count() == len(_connectable()) + 1
     got = [e.get_attribute("data-provider") for e in rows.all()]
     assert got[0] == "__google__"
-    assert set(got[1:]) == set(C.PROVIDERS)
+    assert set(got[1:]) == _connectable()
+
+
+def test_an_app_this_server_cannot_connect_has_no_row(page):
+    """2026-12-02: no sign-in set up here and nothing to paste (LinkedIn
+    and Outlook live) was a row that opened onto "not set up on this
+    server yet". Here no vendor sign-in is configured, so the ones that
+    connect only by signing in are exactly those."""
+    cannot = set(C.PROVIDERS) - _connectable()
+    assert cannot, "every provider connects here, so this would pass vacuously"
+    for provider in cannot:
+        assert _row(page, provider).count() == 0, provider
 
 
 def test_jira_is_one_of_them(page):

@@ -968,9 +968,7 @@
       { id: 'n8n', real: true, token: true, name: 'n8n', domain: 'n8n.io', cat: 'Tools & Automation' },
       { id: 'zapier', real: true, token: true, name: 'Zapier', domain: 'zapier.com', cat: 'Tools & Automation' },
       { id: 'jira', real: true, token: true, name: 'Jira', domain: 'atlassian.com', cat: 'Tools & Automation' },
-      { id: 'x', name: 'X (Twitter)', domain: 'x.com', cat: 'Social' },
       { id: 'linkedin', real: true, token: true, name: 'LinkedIn', domain: 'linkedin.com', cat: 'Social' },
-      { id: 'facebook', name: 'Facebook', domain: 'facebook.com', cat: 'Social' },
       { id: 'dropbox', real: true, token: true, name: 'Dropbox', domain: 'dropbox.com', cat: 'Platform' },
       { id: 'outlook', real: true, token: true, name: 'Outlook', domain: 'outlook.com', cat: 'Productivity' },
       { id: 'todoist', real: true, token: true, name: 'Todoist', domain: 'todoist.com', cat: 'Productivity' },
@@ -979,8 +977,11 @@
       { id: 'monday', real: true, token: true, name: 'monday.com', domain: 'monday.com', cat: 'Productivity' },
       { id: 'calendly', real: true, token: true, name: 'Calendly', domain: 'calendly.com', cat: 'Productivity' },
       { id: 'figma', real: true, token: true, name: 'Figma', domain: 'figma.com', cat: 'Productivity' },
-      { id: 'vercel', real: true, token: true, name: 'Vercel', domain: 'vercel.com', cat: 'Platform' },
-      { id: 'stripe', name: 'Stripe', domain: 'stripe.com', cat: 'Platform' }
+      { id: 'vercel', real: true, token: true, name: 'Vercel', domain: 'vercel.com', cat: 'Platform' }
+      // NO PLACEHOLDERS (2026-12-02). X, Facebook and Stripe sat here as
+      // "Coming soon" with nothing behind them. An app that is not built is
+      // reached through "Add your own MCP server" at the end of the grid,
+      // so every card here is one that connects.
     ];
 
     var connState = {};
@@ -1967,12 +1968,43 @@
       inputs.label.focus();
     }
 
+    // NOTHING TO CONNECT WITH IS NOT A CARD (2026-12-02). The server says
+    // how each app connects: a sign-in (`oauth`) or the fields to paste.
+    // With neither, this server cannot connect it at all (LinkedIn and
+    // Outlook, with no sign-in here), and the card opened onto a panel
+    // with nothing in it but that news. It stays out until the server can
+    // connect it, and stays in while something is stored, so it can still
+    // be disconnected. An app the server has not described is kept.
+    function cannotConnect(a) {
+      var m = connMeta[a.id];
+      return !!m && !connState[a.id] && !m.oauth && !(m.fields || []).length;
+    }
+
+    // The categories with a card left in them: a tab that opens onto an
+    // empty grid is a placeholder too. Tools & Automation always holds the
+    // card to add your own MCP server.
+    function catsWithCards() {
+      return CATS.filter(function (cat) {
+        return cat === 'All' || cat === 'Tools & Automation'
+          || APPS.some(function (a) { return a.cat === cat && !cannotConnect(a); });
+      });
+    }
+
     function renderGrid() {
       var grid = modal.querySelector('#aiui-conn-grid');
       grid.innerHTML = '';
       var term = searchTerm.toLowerCase();
+      var shown = catsWithCards();
+      if (shown.indexOf(activeCat) === -1) activeCat = 'All';
+      modal.querySelectorAll('#aiui-conn-tabs button[data-cat]').forEach(function (b) {
+        var cat = b.getAttribute('data-cat');
+        b.hidden = shown.indexOf(cat) === -1;
+        b.style.background = cat === activeCat ? '#fff' : 'transparent';
+        b.style.color = cat === activeCat ? '#111' : '#bbb';
+      });
       APPS.filter(function (a) {
         if (mcpOnly) return false;
+        if (cannotConnect(a)) return false;
         if (activeCat !== 'All' && a.cat !== activeCat) return false;
         if (term && a.name.toLowerCase().indexOf(term) === -1) return false;
         return true;
@@ -1992,6 +2024,7 @@
     CATS.forEach(function (cat) {
       var t = document.createElement('button');
       t.textContent = cat;
+      t.setAttribute('data-cat', cat);
       t.style.cssText = 'background:' + (cat === activeCat ? '#fff' : 'transparent') + ';color:'
         + (cat === activeCat ? '#111' : '#bbb') + ';border:1px solid #333;border-radius:20px;'
         + 'padding:6px 14px;font-size:12px;cursor:pointer;font-weight:600;';

@@ -1773,6 +1773,10 @@
         connected: anyGoogle
       }));
       providers.forEach(function (pr) {
+        // Nothing to connect with on this server, no sign-in set up and
+        // nothing to paste (LinkedIn and Outlook, 2026-12-02): the row
+        // opened onto a dead end. Kept while something is stored.
+        if (!pr.connected && !pr.oauth && !(pr.fields || []).length) return;
         list.appendChild(connRow({
           provider: pr.provider,
           label: pr.label || pr.provider,
