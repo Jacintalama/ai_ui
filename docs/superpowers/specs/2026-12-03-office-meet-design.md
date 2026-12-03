@@ -101,6 +101,14 @@ mockup at https://claude.ai/artifact/LD5EdMay4dTVi4bMzoV8Sw as the look.
   rule that typing turns reading off does not apply inside it).
 - Mic on stays on until I press it off: silence does not end the
   meeting's listening (the dock's 8 s idle stop does not apply inside it).
+- Choosing each agent's voice (asked 2026-12-03: "the user can select
+  voices ... for the agents"): on a tile, the voice name opens a small
+  picker of the six Piper voices, each with Play (the existing preview
+  clips, `static/voices/<id>.mp3`, so no synthesis to listen). The choice
+  is saved on the server per person and agent, so it is the same on every
+  device; with none saved, the automatic voice above. The speech route
+  reads the saved choice. Only the meeting's voices: Talk in the dock
+  keeps its own.
 - Pictures and files (asked 2026-12-03): the meeting's Chat has the same
   attach button as the office chat (a picture, a PDF or a text file,
   `agent_attach` rules and caps unchanged). An attached picture goes to the
@@ -123,7 +131,6 @@ mockup at https://claude.ai/artifact/LD5EdMay4dTVi4bMzoV8Sw as the look.
 
 - Live video, or the AI watching continuously.
 - More than one person in a meeting; meetings in Discord or Slack.
-- Choosing an agent's voice in a settings screen (later, if asked).
 - Replacing ElevenLabs in Talk, or Open WebUI's read-aloud.
 - Interrupting an agent by voice.
 
