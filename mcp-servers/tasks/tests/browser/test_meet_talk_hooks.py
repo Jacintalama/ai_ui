@@ -219,3 +219,102 @@ def test_resume_waits_for_a_round_still_answering(office):
     office.evaluate("() => { document.getElementById('fake-stream').remove();"
                     " window.aiuiTalk.resume(%s); }" % FORM)
     office.wait_for_function("n => window.__recs.length > n", arg=recs)
+
+
+# --- reading at the pace it is said (live test, 2026-12-03) --------------------
+# Ada read "Ada." before every answer, and her answer was typed in whole in
+# five seconds while she went on reading it for twenty.
+
+LONG = "First we ship the launch page, then we answer the inbox together."
+
+#: A player whose place the test sets (duration 10 s, currentTime), that
+#: never ends by itself, and a reading that starts only when released.
+PACED = """() => {
+  window.__hold = true;
+  const P = window.Audio.prototype;
+  window.Audio = function (src) { this.src = src; this.duration = 10; this.currentTime = 0;
+                                  window.__clock = this; };
+  window.Audio.prototype = P;
+  window.AIUI_MEET = { speech: (t, w) => { window.__meetSpoken.push([t, w]);
+    return new Promise(r => { window.__release = () => r('blob:slow'); }); } };
+}"""
+
+ROW = """() => {
+  const rows = document.querySelectorAll('#agent-thread .am.agent');
+  const r = rows[rows.length - 1];
+  return { hidden: r.hidden, reading: r.hasAttribute('data-reading'),
+           words: r.querySelectorAll('.atext .aw').length,
+           shown: r.querySelectorAll('.atext .aw:not(.aw-wait)').length,
+           waiting: r.querySelectorAll('.atext .aw-wait').length };
+}"""
+
+
+def test_in_a_meeting_the_reading_does_not_start_with_the_agents_name(office):
+    """Each agent has a voice of its own and a tile that lights up; outside
+    a meeting the name stays (one voice for everyone there)."""
+    _into_meeting(office)
+    _type(office, "everyone answer: are we ready")
+    talk._answer(office, "Ada", "Yes.")
+    talk._answer(office, "Mia", "Inbox is clear.")
+    office.wait_for_function("() => window.__meetSpoken.length === 2")
+    assert office.evaluate("() => window.__meetSpoken") == [
+        ["Yes.", "Ada"], ["Inbox is clear.", "Mia"]]
+
+
+def test_in_a_meeting_an_answer_is_typed_at_the_pace_it_is_read(office):
+    _into_meeting(office)
+    office.evaluate(PACED)
+    _type(office, "what is the plan")
+    talk._answer(office, "Ada", LONG)
+    office.wait_for_function("() => window.__meetSpoken.length === 1")
+    # Her voice has not started: none of it on screen yet, for longer than
+    # the old typing took (2.6 s for these 66 characters).
+    office.wait_for_timeout(2900)
+    got = office.evaluate(ROW)
+    assert got["hidden"] is True and got["reading"] is True, got
+    office.evaluate("() => window.__release()")
+    office.wait_for_function("() => window.__played.length === 1")
+    office.wait_for_timeout(500)
+    got = office.evaluate(ROW)
+    assert got["hidden"] is False and got["words"] == 12 and got["shown"] <= 1, got
+    office.evaluate("() => { window.__clock.currentTime = 5; }")
+    office.wait_for_timeout(500)
+    got = office.evaluate(ROW)
+    assert 5 <= got["shown"] <= 7, got
+    said = office.evaluate("() => window.aiuiTalk.reading()")
+    assert said["who"] == "Ada" and said["text"] == LONG, said
+    assert abs(said["part"] - 0.5) < 0.01, said
+    office.evaluate("() => window.__clock.onended()")
+    office.wait_for_timeout(400)
+    got = office.evaluate(ROW)
+    assert got["shown"] == 12 and got["waiting"] == 0 and got["reading"] is False, got
+    assert office.evaluate("() => window.aiuiTalk.reading()") is None
+    assert office.errors == [], office.errors
+
+
+def test_a_reading_stopped_midway_shows_the_whole_answer(office):
+    _into_meeting(office)
+    office.evaluate(PACED)
+    _type(office, "what is the plan")
+    talk._answer(office, "Ada", LONG)
+    office.wait_for_function("() => window.__meetSpoken.length === 1")
+    office.evaluate("() => window.__release()")
+    office.wait_for_function("() => window.__played.length === 1")
+    office.wait_for_timeout(300)
+    office.evaluate("() => window.aiuiTalk.stopReading()")
+    office.wait_for_timeout(400)
+    got = office.evaluate(ROW)
+    assert got["hidden"] is False and got["waiting"] == 0 and got["reading"] is False, got
+    assert office.evaluate("() => window.aiuiTalk.reading()") is None
+
+
+def test_an_answer_whose_reading_fails_is_typed_as_before(office):
+    _into_meeting(office)
+    office.evaluate("() => { window.__failFirst = true; }")
+    _type(office, "what is the plan")
+    talk._answer(office, "Ada", "First the launch.")
+    office.wait_for_function("() => window.__meetSpoken.length === 1")
+    office.wait_for_timeout(2200)       # typed in over 1.5 s
+    got = office.evaluate(ROW)
+    assert got["hidden"] is False and got["waiting"] == 0 and got["reading"] is False, got
+    assert office.errors == [], office.errors

@@ -200,24 +200,100 @@
     REVEALING = null;
     try { r.finish(); } catch (e) { /* the words are shown below either way */ }
   }
+
+  //: A meeting's answer is typed in at the pace it is read (live,
+  //: 2026-12-03: the bubble and the caption were done in five seconds
+  //: while Ada read for twenty). Each answer queued to be read has a cue:
+  //: out of sight until its voice starts, then each word shown as the
+  //: voice reaches it, and all of it the moment the reading ends, fails or
+  //: is stopped. The meeting's captions follow the same cue (reading()).
+  var CUES = typeof WeakMap === "function" ? new WeakMap() : null;
+  var CUE_NOW = null;
+  //: A reading's length before the player knows it: about Piper's pace.
+  var READ_MS_PER_CHAR = 65;
+  //: How long an answer waits out of sight for its voice to start.
+  var VOICE_WAIT_MS = 12000;
+  //: The longest reading (400 characters) with room to spare.
+  var VOICE_LONGEST_MS = 60000;
+  function newCue(row, who, text) {
+    var cue = { row: row, who: who || "", text: text, audio: null, at: 0,
+                over: false, waiting: [] };
+    row.setAttribute("data-reading", "1");
+    if (CUES) CUES.set(row, cue);
+    return cue;
+  }
+  function cueTell(cue) {
+    var w = cue.waiting;
+    cue.waiting = [];
+    w.forEach(function (f) { try { f(cue); } catch (e) { /* the next one still hears */ } });
+  }
+  function cueStart(cue, audio) {
+    if (!cue || cue.over) return;
+    cue.audio = audio;
+    cue.at = performance.now();
+    cueTell(cue);
+  }
+  function cueEnd(cue) {
+    if (!cue || cue.over) return;
+    cue.over = true;
+    cue.row.removeAttribute("data-reading");
+    cueTell(cue);
+  }
+  //: How far the voice is through the answer, 0 to 1.
+  function cuePart(cue) {
+    if (!cue || cue.over) return 1;
+    var a = cue.audio;
+    if (!a) return 0;
+    var d = Number(a.duration), t = Number(a.currentTime);
+    if (isFinite(d) && d > 0 && isFinite(t)) return Math.max(0, Math.min(1, t / d));
+    // Not known yet: guessed, and the last word waits for the end.
+    var guess = (performance.now() - cue.at) / Math.max(1, cue.text.length * READ_MS_PER_CHAR);
+    return Math.max(0, Math.min(0.95, guess));
+  }
+
   function typeNext() {
     if (TYPING_NOW) return;
     var text = TYPING_QUEUE.shift();
     if (!text) return;
     var row = text.closest(".am");
-    if (row) row.hidden = false;
+    var cue = row && CUES ? CUES.get(row) : null;
     TYPING_NOW = true;
     clearTimeout(TYPING_WATCH);
     // The watchdog: however the reveal ends, the queue moves on.
-    TYPING_WATCH = setTimeout(function () { finishReveal(); }, 5000 + 2000);
+    TYPING_WATCH = setTimeout(function () { finishReveal(); },
+                              (cue ? VOICE_WAIT_MS : 5000) + 2000);
     function done() {
       clearTimeout(TYPING_WATCH);
       REVEALING = null;
       TYPING_NOW = false;
       typeNext();
     }
-    try { typeIn(text, done); }
-    catch (e) { showAll(text); done(); }
+    var waiting = false;
+    function go() {
+      waiting = false;
+      if (row) row.hidden = false;
+      var voiced = !!(cue && cue.audio && !cue.over);
+      clearTimeout(TYPING_WATCH);
+      TYPING_WATCH = setTimeout(function () { finishReveal(); },
+                                voiced ? VOICE_LONGEST_MS : 5000 + 2000);
+      try { typeIn(text, done, voiced ? cue : null); }
+      catch (e) { showAll(text); done(); }
+    }
+    if (cue && !cue.audio && !cue.over) {
+      // Its voice has not started: out of sight until it does.
+      waiting = true;
+      if (row) row.hidden = true;
+      REVEALING = { el: text, finish: function () {
+        if (!waiting) return;
+        waiting = false;
+        if (row) row.hidden = false;
+        showAll(text);
+        done();
+      } };
+      cue.waiting.push(function () { if (waiting) go(); });
+      return;
+    }
+    go();
   }
   //: Every word of an answer, at once.
   function showAll(el) {
@@ -233,7 +309,7 @@
   function unseen(el) {
     return !el || !el.isConnected || el.offsetParent === null;
   }
-  function typeIn(el, done) {
+  function typeIn(el, done, cue) {
     // Every word in its own span, shown in order. The words are all in the
     // document from the first frame, so what the eye sees arriving is
     // already there for anything reading the thread. The ones still to come
@@ -275,8 +351,10 @@
     function frame(now) {
       if (over) return;
       var gone = (now || performance.now()) - start;
-      var want = (gone >= ms || unseen(box) || document.hidden) ? words.length
-               : Math.floor(words.length * gone / ms);
+      // Read aloud in a meeting: as far as the voice has got.
+      var part = cue ? cuePart(cue) : gone / ms;
+      var want = (part >= 1 || unseen(box) || document.hidden) ? words.length
+               : Math.floor(words.length * part);
       while (shown < want) { words[shown].classList.remove("aw-wait"); shown++; }
       follow();
       if (shown < words.length) requestAnimationFrame(frame);
@@ -561,11 +639,14 @@
   }
 
   function stopReading() {
+    // What will not be read now is shown whole.
+    SAYING.forEach(function (s) { cueEnd(s.cue); });
     SAYING = [];
     if (PLAYING) {
       try { PLAYING.pause(); } catch (e) { /* gone */ }
       PLAYING = null;
     }
+    if (CUE_NOW) { cueEnd(CUE_NOW); CUE_NOW = null; }
     if (SPEAKING !== null) speaking(SPEAKING, false);
     showMics();
   }
@@ -752,7 +833,14 @@
     //: Listen again once nothing is being read or still on its way, the way
     //: the conversation reopens the mic by itself after an answer.
     resume: function (form) { if (form && CONVO === form) listenAgainSoon(); },
-    stopReading: stopReading
+    stopReading: stopReading,
+    //: What a meeting's voice is reading now and how far it has got, for
+    //: the captions; null when nothing is.
+    reading: function () {
+      var c = CUE_NOW;
+      if (!c || c.over || !c.audio) return null;
+      return { who: c.who, text: c.text, part: cuePart(c) };
+    }
   };
 
   //: A spoken message turns reading on for its thread; a typed one turns
@@ -864,18 +952,22 @@
       return;
     }
     var next = SAYING.shift();
-    PLAYING = { pause: function () { next.cancelled = true; } };
+    PLAYING = { pause: function () { next.cancelled = true; cueEnd(next.cue); } };
     showMics();
     next.audio.then(function (url) {
       if (next.cancelled) return;
       var a = new Audio(url);
       PLAYING = a;
+      CUE_NOW = next.cue;
+      cueStart(next.cue, a);
       speaking(next.who, true);
       var over = false;
       function done() {
         if (over) return;
         over = true;
         try { URL.revokeObjectURL(url); } catch (e) { /* fine */ }
+        cueEnd(next.cue);
+        if (CUE_NOW === next.cue) CUE_NOW = null;
         if (PLAYING === a) { PLAYING = null; speaking(next.who, false); }
         playNext();
       }
@@ -885,6 +977,8 @@
       if (p && p.catch) p.catch(done);
     }).catch(function (err) {
       try { console.warn("[agent-chat] could not read the answer out", err); } catch (x) { /* fine */ }
+      cueEnd(next.cue);
+      if (CUE_NOW === next.cue) CUE_NOW = null;
       if (!next.cancelled) { PLAYING = null; playNext(); }
     });
   }
@@ -922,8 +1016,12 @@
       if (!words) return;
       SAID[key] = 1;
       if (CONVO && el === threadOf(CONVO)) CONVO_WAITING = false;
-      if (room && who) words = who + ". " + words;
-      SAYING.push({ audio: fetchSpeech(words, who, el), who: who });
+      // A meeting gives every agent a voice and a tile of its own, so the
+      // name is not read out first: live, Ada began every answer "Ada."
+      var meet = meetOf(el);
+      if (room && who && !meet) words = who + ". " + words;
+      SAYING.push({ audio: fetchSpeech(words, who, el), who: who,
+                    cue: meet ? newCue(row, who, words) : null });
     });
     playNext();
   }
