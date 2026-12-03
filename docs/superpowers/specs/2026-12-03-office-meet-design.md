@@ -174,13 +174,14 @@ mockup at https://claude.ai/artifact/LD5EdMay4dTVi4bMzoV8Sw as the look.
    `_describe_later`; the stored message says it had a camera picture.
    Saves a model call per spoken turn, and a picture of a person's face
    is not written into the record.
-4. **Speech**: `POST /tasks/agents/speech` with `{text, agent}`, signed in
-   as usual, returns audio of `text` in that agent's Piper voice. Text
+4. **Speech**: `POST /tasks/agents/speech` with `{text, voice}`, signed in
+   as usual, returns audio of `text` in that Piper voice. The page sends
+   the agent's chosen voice, or its automatic one (the rule lives in one
+   place, the meeting module), so the server needs no roster or name
+   (plan ruling, 2026-12-03). Text
    capped at 1200 characters (`SPEAK_MAX_CHARS`). Piper runs with no
    shell (argument list, text on stdin), a timeout, and at most one at a
-   time per process (the box has 3.8 GB). The agent must be one of the
-   caller's; an unknown one gets the default voice, never an error that
-   names it.
+   time per process (the box has 3.8 GB). An unknown voice gets the default voice.
 
 ## Page changes
 
