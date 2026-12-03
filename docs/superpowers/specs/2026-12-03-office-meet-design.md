@@ -64,8 +64,10 @@ simple" direction, applied to the office.
 
 ## Goals
 
-- A **Meet** button in the office top bar opens a full screen meeting over
-  the floor:
+- A **Meet** button in the office top bar pops the meeting up as a modal
+  over the office (a `<dialog>` opened with `showModal`). It closes ONLY on
+  **End meeting**: Escape is refused (its `cancel` event prevented) and a
+  click outside does nothing (asked for 2026-12-03):
   ```
   ┌──────────────────────── Meeting ────────────────────────┐
   │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐            │
@@ -74,7 +76,7 @@ simple" direction, applied to the office.
   │  │listening│ │speaking│ │thinking│ │        │            │
   │  └────────┘ └────────┘ └────────┘ └────────┘            │
   │  Kai: your next meeting is at 3 PM...        (captions) │
-  │       [ Mic ]  [ Camera ]  [ Chat ]  [ Leave ]           │
+  │       [ Mic ] [ Camera ] [ Chat ] [ End meeting ]       │
   └─────────────────────────────────────────────────────────┘
   ```
   One tile per agent of mine (robot face and name, as on the floor) and
@@ -93,7 +95,7 @@ simple" direction, applied to the office.
   meeting's listening (the dock's 8 s idle stop does not apply inside it).
 - Camera on: each sent message carries one JPEG still (the same size cap
   as an attached picture, `PIC_EDGE`) through the existing picture path.
-- Leave stops listening, stops reading, and turns the camera off (every
+- End meeting stops listening, stops reading, and turns the camera off (every
   track stopped, so the browser's camera light goes out).
 - The meeting is the room conversation, so it is saved and can be read
   back in the dock afterwards.
@@ -102,7 +104,7 @@ simple" direction, applied to the office.
 
 - Minutes of a whole Meet session. Minutes today needs two or more
   answers to one message, which a host-led meeting rarely has; minuting a
-  session from open to Leave is its own change (later, if asked).
+  session from open to End meeting is its own change (later, if asked).
 - Plan cards in a meeting (they are text, never read aloud).
 
 - Live video, or the AI watching continuously.
@@ -173,7 +175,7 @@ simple" direction, applied to the office.
     `/tasks/agents/speech` instead of `/api/v1/audio/speech`;
   - read every answer: typing does not turn reading off in the meeting;
   - keep listening: the idle stop does not end the meeting's listening;
-    only the Mic button or Leave does;
+    only the Mic button or End meeting does;
   - a frame to attach: before a send from the meeting's composer, if the
     camera is on, one still is added as a file marked as a camera still,
     and the send carries `meet=1`;
@@ -209,8 +211,9 @@ simple" direction, applied to the office.
 - `/tasks/agents/speech`: voice per agent fixed, text capped, Piper
   called with no shell, a failure is an error status and not a hang, and
   another person's agent is not reachable.
-- Browser: Meet opens and closes; tiles for each agent; Camera calls
-  `getUserMedia` only when pressed and Leave stops every track; a send
+- Browser: Meet opens as a modal; Escape and a click outside leave it
+  open, End meeting closes it; tiles for each agent; Camera calls
+  `getUserMedia` only when pressed and End meeting stops every track; a send
   with the camera on carries one picture, with it off none; reading goes
   to the speech route only inside the meeting; the dock's Talk still uses
   `/api/v1/audio/speech`; a typed message in the meeting is read out, in
