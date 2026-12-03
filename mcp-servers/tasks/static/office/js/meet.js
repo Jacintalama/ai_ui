@@ -233,31 +233,76 @@ document.addEventListener("aiui:speaking", function (e) {
     var a = name !== null ? agentByName(name) : null;
     if (a) setTile(a);
   });
+  following(d.on);
 });
 
-function caption() {
-  var th = win && win.querySelector(".ap-thread");
-  if (!th) return;
-  var rows = th.querySelectorAll(".am.agent, .am.user");
-  var last = rows[rows.length - 1];
-  if (!last) return;
-  var text = ((last.querySelector(".atext") || last).textContent || "").replace(/\s+/g, " ").trim();
-  if (text.length > 320) text = text.slice(0, 320) + "...";
+//: While a voice reads, the caption follows it word by word
+//: (aiuiTalk.reading(), the same cue the typing in the chat follows), and
+//: once it stops the caption is the whole answer. Live, 2026-12-03, it held
+//: the whole answer from the moment it landed while Ada read for twenty
+//: seconds. Not announced word by word: the live region is off while it
+//: follows, and on again for the whole answer.
+var follow = null, followShown = -1;
+function following(on) {
+  if (follow) { clearInterval(follow); follow = null; }
+  followShown = -1;
+  if (on) {
+    captions.setAttribute("aria-live", "off");
+    followVoice();
+    follow = setInterval(followVoice, 150);
+  } else {
+    captions.setAttribute("aria-live", "polite");
+    caption();
+  }
+}
+function reading() {
+  var t = window.aiuiTalk;
+  return t && typeof t.reading === "function" ? t.reading() : null;
+}
+function followVoice() {
+  var r = reading();
+  if (!r || !captions) return;
+  var words = String(r.text || "").split(/\s+/).filter(Boolean);
+  var n = Math.floor(words.length * Math.max(0, Math.min(1, Number(r.part) || 0)));
+  if (n === followShown) return;
+  followShown = n;
+  showCaption(r.who, words.slice(0, n).join(" "));
+}
+
+//: The caption box: the speaker's name, then the words, the newest line at
+//: the bottom (meet.css: older lines leave at the top, nothing scrolls).
+function showCaption(who, text) {
   captions.textContent = "";
-  if (last.classList.contains("agent")) {
-    var who = last.getAttribute("data-agent") || "";
+  var said = document.createElement("span");
+  said.className = "meet-said";
+  var words = document.createElement("span");
+  if (who === null) {
+    said.classList.add("meet-you-said");
+    words.textContent = "You: " + text;
+  } else {
     var b = document.createElement("b");
-    b.textContent = who + ": ";
+    b.textContent = who + ":";
     var a = agentByName(who);
     if (a && opts.colourOf) b.style.color = opts.colourOf(a.id);
     captions.appendChild(b);
-    captions.appendChild(document.createTextNode(text));
-  } else {
-    var you = document.createElement("span");
-    you.className = "meet-you-said";
-    you.textContent = "You: " + text;
-    captions.appendChild(you);
+    words.textContent = text;
   }
+  said.appendChild(words);
+  captions.appendChild(said);
+}
+
+//: The last thing said, whole, when no voice is reading: the person's
+//: words, or an answer that is not waiting to be read (a reading that
+//: failed or was stopped shows here whole).
+function caption() {
+  if (!captions || reading()) return;
+  var th = win && win.querySelector(".ap-thread");
+  if (!th) return;
+  var rows = th.querySelectorAll(".am.agent:not([data-reading]), .am.user");
+  var last = rows[rows.length - 1];
+  if (!last) return;
+  var text = ((last.querySelector(".atext") || last).textContent || "").replace(/\s+/g, " ").trim();
+  showCaption(last.classList.contains("agent") ? (last.getAttribute("data-agent") || "") : null, text);
 }
 
 // --- voices ------------------------------------------------------------------
@@ -519,7 +564,8 @@ function open() {
   var th = win.querySelector(".ap-thread");
   if (th && window.MutationObserver) {
     watcher = new MutationObserver(caption);
-    watcher.observe(th, { childList: true, subtree: true, characterData: true });
+    watcher.observe(th, { childList: true, subtree: true, characterData: true,
+                          attributes: true, attributeFilter: ["data-reading"] });
   }
   started = Date.now();
   tick();
@@ -539,6 +585,7 @@ function end() {
   setCamera(false);
   closePicker();
   if (watcher) { watcher.disconnect(); watcher = null; }
+  if (follow) { clearInterval(follow); follow = null; }
   if (clock) { clearInterval(clock); clock = null; }
   if (form) { field("meet", null); field("camera", null); }
   if (win) {

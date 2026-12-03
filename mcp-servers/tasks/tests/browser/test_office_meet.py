@@ -329,3 +329,39 @@ def test_every_automatic_voice_is_one_the_meeting_offers(browser, monkeypatch):
     finally:
         pg.close()
         pg.srv.shutdown()
+
+
+#: A player whose place the test sets, that never ends by itself.
+PACED_AUDIO = """() => {
+  window.__hold = true;
+  const P = window.Audio.prototype;
+  window.Audio = function (src) { this.src = src; this.duration = 10; this.currentTime = 0;
+                                  window.__clock = this; };
+  window.Audio.prototype = P;
+}"""
+
+
+def test_captions_follow_the_voice(office):
+    """Live, 2026-12-03: the caption held Ada's whole answer (its first two
+    lines) the moment it landed, while she read it for twenty seconds."""
+    _meet(office)
+    office.evaluate(PACED_AUDIO)
+    office.locator("dialog.meet .meet-chatbtn").click()
+    box = office.locator("#cw-team .ap-composer input[name=message]")
+    box.fill("what is the plan")
+    box.press("Enter")
+    office.wait_for_function("() => document.querySelectorAll('#agent-thread .aturn').length > 0")
+    office.wait_for_timeout(200)
+    talk._answer(office, "Ada", "First we ship the launch page, then we answer the inbox together.")
+    office.wait_for_function("() => window.__played.length === 1")
+    office.wait_for_timeout(400)
+    cap = office.locator("dialog.meet .meet-captions")
+    assert cap.inner_text().startswith("Ada") and "First" not in cap.inner_text(), cap.inner_text()
+    office.evaluate("() => { window.__clock.currentTime = 5; }")
+    office.wait_for_timeout(400)
+    said = cap.inner_text()
+    assert "launch" in said and "inbox" not in said, said
+    office.evaluate("() => window.__clock.onended()")
+    office.wait_for_timeout(400)
+    assert "inbox together." in cap.inner_text(), cap.inner_text()
+    assert office.errors == [], office.errors
