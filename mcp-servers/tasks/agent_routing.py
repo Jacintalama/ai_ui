@@ -181,6 +181,9 @@ ROUTE_CONTINUATION = "continuation"
 ROUTE_OWNER = "owner"
 ROUTE_SKILL = "skill"
 ROUTE_ROOM = "room"
+#: In a meeting (Meet in the office, 2026-12-03): a message for nobody, or
+#: a greeting to the team, goes to one host instead of the whole room.
+ROUTE_HOST = "host"
 
 
 def _whole_message(text) -> str:
@@ -339,8 +342,19 @@ def calls_a_meeting(text) -> bool:
     return bool(_MEETING.search(str(text or "")))
 
 
+def meeting_host(agents):
+    """The agent that answers a meeting when nobody is named: the one
+    called Ada, else the first, else None."""
+    every = [a for a in agents if isinstance(a, dict)] if isinstance(
+        agents, (list, tuple)) else []
+    for a in every:
+        if str(a.get("name") or "").strip().lower() == "ada":
+            return a
+    return every[0] if every else None
+
+
 def choose_speakers(text, agents, last_speaker=None, has_pending=False,
-                    skills=None):
+                    skills=None, host=None):
     """Who answers this message, whether they may pass, and why.
 
     One ladder, used by the panel and by the Discord and Telegram gateway, so
@@ -366,6 +380,11 @@ def choose_speakers(text, agents, last_speaker=None, has_pending=False,
        "when is my next meeting" is not a question for the other six.
     7. Otherwise the room hears it and the ones with something to say answer.
 
+    `host` is set only for a meeting turn (Meet in the office). Then a
+    collective greeting and the last rung go to the host alone, because by
+    voice the whole room deciding one by one is a wait per agent; an
+    explicit "everyone answer" still goes round the table.
+
     Pure: every input is passed in, so each rung is testable without a
     session, a database or a model.
     """
@@ -387,6 +406,8 @@ def choose_speakers(text, agents, last_speaker=None, has_pending=False,
     if named and not addresses_everyone(text):
         return named, False, ROUTE_NAMED
     if named:
+        if isinstance(host, dict):
+            return [host], False, ROUTE_HOST
         return named, True, ROUTE_COLLECTIVE
 
     if isinstance(last_speaker, dict) and _continues(text):
@@ -400,6 +421,8 @@ def choose_speakers(text, agents, last_speaker=None, has_pending=False,
     if owner is not None:
         return [owner], False, ROUTE_OWNER
 
+    if isinstance(host, dict):
+        return [host], False, ROUTE_HOST
     return every, True, ROUTE_ROOM
 
 
