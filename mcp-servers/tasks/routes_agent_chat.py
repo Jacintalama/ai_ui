@@ -600,6 +600,13 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     # to build first. Name an agent and only that agent answers; name nobody
     # and everybody hears it and decides for itself.
     asked = agent_routing.last_user_text(s.messages)
+    # From the meeting: the person's own words, and a host for a message
+    # that names nobody (Meet in the office, 2026-12-03).
+    meeting = _meeting_words(s.messages)
+    if meeting is not None:
+        asked = meeting
+    host = (agent_routing.meeting_host(agents)
+            if meeting is not None and not private else None)
     # The two facts the ladder needs beyond the message itself: who is mid
     # job, so a bare "go ahead" goes back to them rather than to the room, and
     # whether anybody is waiting on a yes, so "Yes" answers the question that
@@ -607,7 +614,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     last = _last_speaker(s.messages, agents)
     speakers, may_pass, why = agent_routing.choose_speakers(
         asked, agents, last_speaker=last, has_pending=bool(s.pending),
-        skills=agent_skills.load_all())
+        skills=agent_skills.load_all(), host=host)
 
     # A private conversation has already answered the question the ladder
     # exists to answer. The one agent this thread belongs to speaks, and they
@@ -679,7 +686,10 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     # After the private and approval branches, which have each already put
     # the message to one agent, and before `met` is announced, so a message
     # that becomes a plan never calls a meeting it does not hold.
-    team_gate = (JOBS_ENABLED and not private and why in TEAM_ROUTES
+    # Never from the meeting: Jev and the lead's plan are waits before
+    # anybody speaks, and a plan card is never read aloud.
+    team_gate = (JOBS_ENABLED and not private and meeting is None
+                 and why in TEAM_ROUTES
                  and len(agents) >= 2
                  and len((asked or "").split()) >= MIN_TRIAGE_WORDS
                  and not await _has_live_job(email))
@@ -1045,7 +1055,22 @@ def _queued_turn(s: store.RoomSession, text: str, tid: str) -> dict:
     attached = s.queued_attached.pop(tid, None)
     if attached:
         turn["attached"] = attached
+    turn.update(s.queued_meet.pop(tid, None) or {})
     return turn
+
+
+def _meeting_words(messages) -> str | None:
+    """The person's own words when the newest message came from the meeting
+    (Meet in the office), else None.
+
+    A meeting turn routes on these, never on its attachments: a camera
+    still's block says "file", which is the Drive agent's word, and a spoken
+    "yes" with a still on it would stop being a yes.
+    """
+    for m in reversed(messages or []):
+        if isinstance(m, dict) and m.get("role") == "user":
+            return str(m.get("words") or "") if m.get("meet") is True else None
+    return None
 
 
 def _take_queued_turn_id(s: store.RoomSession) -> str:
@@ -1155,9 +1180,10 @@ PICTURES_HELD = 3
 
 
 def _see_pictures(email: str, s: store.RoomSession, tid: str,
-                  pictures: list[dict]) -> None:
+                  pictures: list[dict], unseen: frozenset = frozenset()) -> None:
     """The pictures of message `tid`: held for the round that answers it,
-    and described in the background into the stored message."""
+    and described in the background into the stored message, except those
+    named in `unseen` (a meeting's camera still)."""
     if not pictures:
         return
     s.pictures[tid] = pictures
@@ -1166,6 +1192,9 @@ def _see_pictures(email: str, s: store.RoomSession, tid: str,
     # MB a message, and this box has 3.8 GB.
     while len(s.pictures) > PICTURES_HELD:
         s.pictures.pop(next(iter(s.pictures)))
+    pictures = [p for p in pictures if p.get("name") not in unseen]
+    if not pictures:
+        return
     task = asyncio.create_task(_describe_later(email, s, tid, pictures, s.generation))
     _DESCRIBING.add(task)
     task.add_done_callback(_DESCRIBING.discard)
@@ -1222,10 +1251,17 @@ async def agent_chat_send(message: str = Form(""),
                           agent: str = Form(""),
                           files: list[UploadFile] | None = File(None),
                           thumbs: str = Form(""),
+                          meet: str = Form(""),
+                          camera: str = Form(""),
                           user: CurrentUser = Depends(current_user)
                           ) -> HTMLResponse:
     typed = (message or "").strip() if isinstance(message, str) else ""
     uploads = await _attachments(files, thumbs)
+    # Sent from the meeting (Meet in the office, 2026-12-03): marked, so the
+    # round that answers it routes on these words and goes to the host.
+    in_meeting = meet == "1"
+    mark = {"meet": True, "words": typed} if in_meeting else {}
+    unseen: frozenset = frozenset()
     if not typed and not uploads:
         raise HTTPException(status_code=400, detail="empty message")
     shown: list[dict] = []
@@ -1242,6 +1278,16 @@ async def agent_chat_send(message: str = Form(""),
         body = agent_attach.message_for(typed, prepared)
         shown = prepared.shown
         pictures = prepared.pictures
+        if in_meeting and camera == "1" and any(
+                p.get("name") == agent_attach.CAMERA_NAME for p in pictures):
+            # A camera still: seen by this round's agents, never described,
+            # and no thumbnail of it kept with the conversation.
+            body = agent_attach.fill(body, agent_attach.CAMERA_NAME,
+                                     agent_attach.CAMERA_SEEN)
+            shown = [{k: v for k, v in item.items() if k != "thumb"}
+                     if item.get("name") == agent_attach.CAMERA_NAME else item
+                     for item in shown]
+            unseen = frozenset({agent_attach.CAMERA_NAME})
     who = _which_chat(agent)
     s = store.get_session(user.email, who)
     await _hydrate(user.email, s, who)
@@ -1261,7 +1307,9 @@ async def agent_chat_send(message: str = Form(""),
         s.queued_turn_ids.append(tid)
         if shown:
             s.queued_attached[tid] = shown
-        _see_pictures(user.email, s, tid, pictures)
+        if mark:
+            s.queued_meet[tid] = mark
+        _see_pictures(user.email, s, tid, pictures, unseen)
         # Its own turn, appended to the thread out of band so it lands after
         # the running turn rather than inside it.
         return HTMLResponse(
@@ -1273,9 +1321,10 @@ async def agent_chat_send(message: str = Form(""),
     said = {"role": "user", "at": _now_iso(), "content": body, "turn_id": tid}
     if shown:
         said["attached"] = shown
+    said.update(mark)
     s.messages.append(said)
     s.streaming = True
-    _see_pictures(user.email, s, tid, pictures)
+    _see_pictures(user.email, s, tid, pictures, unseen)
     # First message ever: write the row now rather than at the end of the
     # round, so a browser that closes mid-answer still has the question.
     # Best effort, because a database problem must not cost somebody their
@@ -1796,6 +1845,7 @@ async def agent_chat_clear(agent: str = Form(""),
     # queued after this clear be answered under a turn id from before it,
     # one nothing on screen has that id for any more.
     s.queued_turn_ids = []
+    s.queued_meet = {}
     s.turn_id = ""
     s.summary = ""
     s.summarised_upto = 0

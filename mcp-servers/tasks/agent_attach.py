@@ -73,6 +73,12 @@ SEEING_MODELS = frozenset(
 PENDING = ("[Its description is still being written. Whoever can see is "
            "shown the picture itself.]")
 #: What stays when it could not be written.
+#: A still from the camera in a meeting (Meet in the office, 2026-12-03). The
+#: agents of its round see it; it is never described, so no model is asked
+#: about it and no words about a person's face are written into the record.
+CAMERA_NAME = "camera.jpg"
+CAMERA_SEEN = ("A still from the person's camera, seen once by the agent that "
+               "answered and not kept.")
 UNDESCRIBED = ("[It could not be described. Whoever could see was shown the "
                "picture itself.]")
 
