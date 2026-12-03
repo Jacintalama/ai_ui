@@ -1,0 +1,265 @@
+"""Meet in the office (2026-12-03): the meeting screen.
+
+A Meet button pops a meeting up over the office. Every agent has a tile
+that says listening, thinking or speaking; the person has a tile with their
+camera; the office's own team chat window moves inside for typing,
+pictures, files and approvals, and goes back on End meeting, the only way
+out. It never scrolls. Each agent's voice can be chosen.
+Design: docs/superpowers/specs/2026-12-03-office-meet-design.md.
+The page and harness are the Talk tests' own (test_agent_talk).
+"""
+import json
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_agent_talk as talk                             # noqa: E402
+
+browser = talk.browser
+
+TEN = [{"id": "agent-%s-%02d" % (n.lower(), i), "name": n,
+        "meta": {"role": "Helper", "toolIds": [], "skillIds": []},
+        "params": {}, "user_id": "me", "created_at": i, "updated_at": i}
+       for i, n in enumerate(["Ada", "Crane", "Cutter", "Iris", "Kai", "Mia",
+                              "Nora", "Rex", "Vera", "Zed"])]
+
+CAMERA = """
+window.__tracks = [];
+window.__gum = 0;
+window.__blockCamera = false;
+navigator.mediaDevices = navigator.mediaDevices || {};
+navigator.mediaDevices.getUserMedia = function () {
+  window.__gum++;
+  if (window.__blockCamera) return Promise.reject(new DOMException("denied", "NotAllowedError"));
+  const c = document.createElement("canvas"); c.width = 320; c.height = 240;
+  const g = c.getContext("2d");
+  (function paint() { g.fillStyle = "#3a6"; g.fillRect(0, 0, 320, 240); requestAnimationFrame(paint); })();
+  const s = c.captureStream(15);
+  s.getTracks().forEach(t => { const stop = t.stop.bind(t); t.stop = () => { window.__tracks.push("stopped"); stop(); }; });
+  return Promise.resolve(s);
+};
+"""
+
+VOICES = {"voices": [{"id": v, "label": v.title(), "accent": "US", "gender": "Female",
+                      "preview": "/tasks/static/voices/%s.mp3" % v}
+                     for v in ["amy", "ryan", "lessac", "joe", "alan", "alba"]],
+          "chosen": {}}
+
+
+def _open(browser, monkeypatch, agents=None, init=talk.FAKE_SPEECH + CAMERA,
+          size=(1500, 1000)):
+    if agents is not None:
+        monkeypatch.setattr(talk, "AGENTS", agents)
+    pg = talk._open(browser, "office.html", init=init)
+    pg.set_viewport_size({"width": size[0], "height": size[1]})
+    pg.posts, pg.puts, pg.speech = [], [], []
+
+    def send(r):
+        raw = r.request.post_data_buffer or b""
+        pg.posts.append(raw)
+        text = ""
+        if b"multipart" not in (r.request.headers.get("content-type") or "").encode():
+            import urllib.parse
+            text = (urllib.parse.parse_qs(raw.decode()).get("message") or [""])[0]
+        r.fulfill(status=200, content_type="text/html",
+                  body=talk.render.turn_open(text or "said", "t%d" % len(pg.posts),
+                                             at=talk._now()) + talk.render.turn_close())
+
+    def voices(r):
+        if r.request.method == "PUT":
+            pg.puts.append((r.request.url, json.loads(r.request.post_data or "{}")))
+            r.fulfill(status=204, body="")
+            return
+        r.fulfill(status=200, content_type="application/json", body=json.dumps(VOICES))
+
+    def speech(r):
+        pg.speech.append(json.loads(r.request.post_data or "{}"))
+        r.fulfill(status=200, content_type="audio/wav", body=b"RIFFfake")
+
+    pg.route("**/tasks/agents/chat/send", send)
+    pg.route("**/tasks/agents/voices**", voices)
+    pg.route("**/tasks/agents/speech", speech)
+    pg.wait_for_selector("#cw-team #agent-thread .am.agent", state="visible")
+    pg.wait_for_timeout(300)
+    return pg
+
+
+@pytest.fixture
+def office(browser, monkeypatch):
+    pg = _open(browser, monkeypatch)
+    yield pg
+    pg.close()
+    pg.srv.shutdown()
+
+
+def _meet(pg):
+    pg.locator("#brain-actions .meet-open").click()
+    pg.wait_for_selector("dialog.meet[open]")
+    pg.wait_for_timeout(200)
+
+
+def _end(pg):
+    pg.locator("dialog.meet .meet-end").click()
+    pg.wait_for_selector("dialog.meet:not([open])", state="attached")
+
+
+def test_meet_opens_as_a_modal_and_only_end_meeting_closes_it(office):
+    _meet(office)
+    office.keyboard.press("Escape")
+    office.wait_for_timeout(150)
+    assert office.locator("dialog.meet[open]").count() == 1
+    office.mouse.click(4, 4)        # the backdrop
+    office.wait_for_timeout(150)
+    assert office.locator("dialog.meet[open]").count() == 1
+    _end(office)
+    assert office.locator("dialog.meet[open]").count() == 0
+    assert office.errors == [], office.errors
+
+
+def test_the_team_window_moves_in_and_back(office):
+    _meet(office)
+    where = office.evaluate("() => !!document.querySelector('dialog.meet #cw-team[data-meet]')")
+    assert where
+    assert office.locator('#cw-team input[name="meet"]').get_attribute("value") == "1"
+    _end(office)
+    got = office.evaluate(
+        "() => { const w = document.getElementById('cw-team');"
+        " return [w.parentElement.id, w.hasAttribute('data-meet'),"
+        " !!w.querySelector('input[name=meet]'), !!w.querySelector('input[name=camera]')]; }")
+    assert got == ["chatdock-open", False, False, False]
+    box = office.locator("#cw-team .ap-composer input[name=message]")
+    box.fill("back in the dock")
+    box.press("Enter")
+    office.wait_for_function("() => document.querySelectorAll('#agent-thread .aturn').length > 0")
+    office.wait_for_timeout(200)
+    assert b"meet" not in office.posts[-1]
+    talk._answer(office, "Ada", "Heard you.")
+    office.wait_for_timeout(300)
+    assert office.speech == [] and office.spoken == []
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 760)])
+def test_the_meeting_never_scrolls(browser, monkeypatch, size):
+    # Opened wide, then the screen changes size: at phone width the office's
+    # own chat window sits over the top bar, for every button there.
+    pg = _open(browser, monkeypatch, agents=TEN)
+    try:
+        _meet(pg)
+        pg.set_viewport_size({"width": size[0], "height": size[1]})
+        pg.wait_for_timeout(300)
+        tiles = pg.locator("dialog.meet .meet-tile").count()
+        assert tiles == 11, tiles
+        for chat in (False, True):
+            if chat:
+                pg.locator("dialog.meet .meet-chatbtn").click()
+                pg.wait_for_timeout(250)
+            got = pg.evaluate("() => { const d = document.querySelector('dialog.meet');"
+                              " return [d.scrollHeight, d.clientHeight]; }")
+            assert got[0] <= got[1], (size, chat, got)
+        assert pg.errors == [], pg.errors
+    finally:
+        pg.close()
+        pg.srv.shutdown()
+
+
+def test_a_tile_per_agent_and_who_is_speaking(office):
+    _meet(office)
+    names = office.locator("dialog.meet .meet-tile .meet-name").all_inner_texts()
+    assert [n.split()[0] for n in names] == ["Ada", "Mia", "You"], names
+    assert "Host" in names[0]
+    office.evaluate("() => { window.__stopped = 0; const f = window.aiuiTalk.stopReading;"
+                    " window.aiuiTalk.stopReading = () => { window.__stopped++; f(); }; }")
+    office.evaluate("() => document.dispatchEvent(new CustomEvent('aiui:speaking',"
+                    " { detail: { who: 'Mia', on: true } }))")
+    mia = office.locator('dialog.meet .meet-tile[data-agent-id="agent-mia-77"]')
+    assert mia.get_attribute("data-state") == "speaking"
+    mia.click()
+    assert office.evaluate("() => window.__stopped") == 1
+    office.evaluate("() => document.dispatchEvent(new CustomEvent('aiui:speaking',"
+                    " { detail: { who: 'Mia', on: false } }))")
+    assert mia.get_attribute("data-state") == "listening"
+
+
+def test_camera_only_when_pressed_and_end_stops_it(office):
+    _meet(office)
+    assert office.evaluate("() => window.__gum") == 0
+    office.locator("dialog.meet .meet-camera").click()
+    office.wait_for_function("() => { const v = document.querySelector('dialog.meet video');"
+                             " return v && v.readyState >= 2 && v.videoWidth > 0; }")
+    assert office.evaluate("() => window.__gum") == 1
+    office.locator("dialog.meet .meet-chatbtn").click()
+    box = office.locator("#cw-team .ap-composer input[name=message]")
+    box.fill("how do I look")
+    box.press("Enter")
+    office.wait_for_timeout(400)
+    sent = office.posts[-1]
+    assert b'filename="camera.jpg"' in sent
+    assert b'name="camera"\r\n\r\n1' in sent
+    assert b'name="meet"\r\n\r\n1' in sent
+    office.locator("dialog.meet .meet-camera").click()
+    office.wait_for_timeout(150)
+    assert office.evaluate("() => window.__tracks.length") >= 1
+    box.fill("and now")
+    box.press("Enter")
+    office.wait_for_timeout(400)
+    assert b"camera.jpg" not in office.posts[-1]
+    office.locator("dialog.meet .meet-camera").click()
+    office.wait_for_timeout(300)
+    before = office.evaluate("() => window.__tracks.length")
+    _end(office)
+    assert office.evaluate("() => window.__tracks.length") > before
+    assert office.errors == [], office.errors
+
+
+def test_a_blocked_camera_says_so_and_stays_off(office):
+    office.evaluate("() => { window.__blockCamera = true; }")
+    _meet(office)
+    office.locator("dialog.meet .meet-camera").click()
+    line = office.locator("dialog.meet .meet-line")
+    line.wait_for(state="visible")
+    assert "camera is blocked" in line.inner_text()
+    assert office.locator("dialog.meet .meet-camera").get_attribute("aria-pressed") == "false"
+
+
+def test_without_speech_recognition_there_is_no_mic(browser, monkeypatch):
+    no_ears = talk.FAKE_SPEECH.replace(
+        "window.SpeechRecognition = FakeRecognition;", "").replace(
+        "window.webkitSpeechRecognition = FakeRecognition;", "")
+    pg = _open(browser, monkeypatch, init=talk.NO_SPEECH + no_ears + CAMERA)
+    try:
+        _meet(pg)
+        assert pg.locator("dialog.meet .meet-mic").is_hidden()
+        pg.locator("dialog.meet .meet-chatbtn").click()
+        box = pg.locator("#cw-team .ap-composer input[name=message]")
+        box.fill("anyone there")
+        box.press("Enter")
+        pg.wait_for_timeout(300)
+        talk._answer(pg, "Ada", "I am here.")
+        pg.wait_for_function("() => window.__played.length >= 1")
+        assert pg.speech and "I am here." in pg.speech[-1]["text"]
+        assert pg.errors == [], pg.errors
+    finally:
+        pg.close()
+        pg.srv.shutdown()
+
+
+def test_choosing_a_voice(office):
+    _meet(office)
+    ada = office.locator('dialog.meet .meet-tile[data-agent-id="agent-ada-0001"]')
+    assert ada.locator(".meet-voice").inner_text() == "Amy"
+    ada.locator(".meet-voice").click()
+    picker = office.locator("dialog.meet .meet-picker")
+    picker.wait_for(state="visible")
+    assert picker.locator(".meet-pick").count() == 6
+    picker.locator('.meet-play[data-voice="ryan"]').click()
+    office.wait_for_function("() => window.__played.some(s => s.endsWith('/voices/ryan.mp3'))")
+    picker.locator('.meet-choose[data-voice="ryan"]').click()
+    office.wait_for_timeout(200)
+    assert office.puts[-1][0].endswith("/tasks/agents/voices/agent-ada-0001")
+    assert office.puts[-1][1] == {"voice": "ryan"}
+    assert ada.locator(".meet-voice").inner_text() == "Ryan"
+    office.evaluate("() => window.AIUI_MEET.speech('Hello.', 'Ada')")
+    office.wait_for_timeout(200)
+    assert office.speech[-1] == {"text": "Hello.", "voice": "ryan"}

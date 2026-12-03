@@ -11,6 +11,7 @@
 import { S, nameOf } from "./state.js";
 import { initNewAgent } from "./newagent.js";
 import { initDock, drawDock, openChat, pruneDock, TEAM } from "./dock.js";
+import { initMeet, drawMeet } from "./meet.js";
 import { getJson, expectJson, esc, ago, saying, authHeaders } from "./util.js";
 import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
   from "./agent.js";
@@ -1762,6 +1763,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     drawRooms(); drawLive();
     if (TAB === "activity") drawActivity();
     drawDock();
+    drawMeet();
     drawSide();
     drawNeeds();
     drawTodo();
@@ -2604,6 +2606,9 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     }
     return stateOf(key);
   } });
+  // Meet (2026-12-03): the meeting borrows the team window from the dock.
+  initMeet(S, { openChat: openChat, TEAM: TEAM, robot: robot, colourOf: colourOf,
+                stateOf: stateOf });
   // Minutes of the newest meeting, on request (routes_agent_chat
   // agent_chat_minutes). The team window opens if it was away, and the
   // bubble lands in its thread the way an answer does, so agent-chat.js

@@ -25,7 +25,7 @@ MEET = """
 window.__meetSpoken = [];
 window.__speaking = [];
 window.__failFirst = false;
-window.AIUI_MEET = { speech: function (text, who) {
+window.__fakeMeet = { speech: function (text, who) {
   window.__meetSpoken.push([text, who]);
   if (window.__failFirst) { window.__failFirst = false; return Promise.reject(new Error("503")); }
   return Promise.resolve("blob:meet-" + window.__meetSpoken.length);
@@ -39,6 +39,8 @@ def office(browser):
     pg = talk._open(browser, "office.html", init=talk.FAKE_SPEECH + MEET)
     pg.wait_for_selector("#cw-team #agent-thread .am.agent", state="visible")
     pg.wait_for_timeout(300)
+    # After load: the office's own meeting module sets AIUI_MEET as it starts.
+    pg.evaluate("() => { window.AIUI_MEET = window.__fakeMeet; }")
     yield pg
     pg.close()
     pg.srv.shutdown()
