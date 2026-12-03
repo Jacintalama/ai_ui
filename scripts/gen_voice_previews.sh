@@ -13,8 +13,9 @@ mkdir -p "$OUT"
 chmod 777 "$OUT"
 
 # id -> model stem (under /opt/piper/voices/<stem>.onnx)
-IDS=(amy ryan lessac joe alan alba)
-STEMS=(en_US-amy-medium en_US-ryan-high en_US-lessac-medium en_US-joe-medium en_GB-alan-medium en_GB-alba-medium)
+IDS=(amy ryan lessac joe alan alba cori kristin ljspeech bryce john norman sam)
+STEMS=(en_US-amy-medium en_US-ryan-high en_US-lessac-medium en_US-joe-medium en_GB-alan-medium en_GB-alba-medium
+       en_GB-cori-medium en_US-kristin-medium en_US-ljspeech-medium en_US-bryce-medium en_US-john-medium en_US-norman-medium en_US-sam-medium)
 
 for i in "${!IDS[@]}"; do
   id="${IDS[$i]}"; stem="${STEMS[$i]}"

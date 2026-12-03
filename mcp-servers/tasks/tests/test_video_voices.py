@@ -9,7 +9,11 @@ from video_voices import (
     voice_catalog,
 )
 
-EXPECTED_IDS = ["amy", "ryan", "lessac", "joe", "alan", "alba"]
+EXPECTED_IDS = ["amy", "ryan", "lessac", "joe", "alan", "alba",
+                "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"]
+#: Free for anything, a paid product too: the dataset each was trained on is
+#: public domain, CC0, CC BY 4.0 or Apache 2.0 (MODEL_CARDs, checked 2026-12-03).
+FREE_IDS = ["joe", "alba", "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"]
 
 
 def test_default_voice_is_amy_and_first():
@@ -139,3 +143,18 @@ def test_dockerfile_provisions_every_catalog_voice():
     for v in VOICES:
         stem = os.path.splitext(os.path.basename(v.model))[0]  # e.g. en_US-lessac-medium
         assert stem in dockerfile, f"Dockerfile does not provision voice model {stem}"
+
+
+# --- licences (2026-12-03) -----------------------------------------------------
+
+
+def test_every_voice_names_its_licence():
+    for v in VOICES:
+        assert v.licence, v.id
+
+
+def test_the_free_voices():
+    from video_voices import is_free
+
+    assert [v.id for v in VOICES if is_free(v.id)] == FREE_IDS
+    assert not is_free("lessac") and not is_free("ryan") and not is_free("nope")

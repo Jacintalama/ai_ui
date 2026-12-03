@@ -24,9 +24,13 @@ var micOn = false, cam = null, camWanted = false, camPending = false, speakingWh
 var speechQueue = Promise.resolve();
 var SPEECH_WAIT_MS = 40000;
 var VOICES = null, CHOSEN = {};
-//: The meeting's five voices, meet_voice.MEET_VOICES order (Ryan, the slow
+//: The meeting's voices, meet_voice.MEET_VOICES order (Ryan, the slow
 //: "-high" model, is the video generator's only), until the server's list lands.
-var SIX = ["amy", "lessac", "joe", "alan", "alba"];
+var OFFERED = ["amy", "lessac", "joe", "alan", "alba",
+               "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"];
+//: An agent with no voice chosen gets one of these: free for anything, a
+//: paid product included (meet_voice.FREE_VOICES, kept equal by a test).
+var AUTO = ["joe", "alba", "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"];
 //: A still is shrunk to this long edge, as an attached picture is (PIC_EDGE).
 var STILL_EDGE = 1600;
 var STILL_NAME = "camera.jpg";
@@ -48,7 +52,7 @@ function hash(s) {
 //: everyone else by their id, so adding or deleting an agent moves nobody.
 export function autoVoice(agent) {
   if (String((agent && agent.name) || "").trim().toLowerCase() === "ada") return "amy";
-  return SIX[hash(agent && agent.id) % SIX.length];
+  return AUTO[hash(agent && agent.id) % AUTO.length];
 }
 function voiceOf(agent) { return CHOSEN[agent.id] || autoVoice(agent); }
 function labelOf(id) {
@@ -320,7 +324,7 @@ function loadVoices() {
 
 function speech(text, who) {
   var a = agentByName(who);
-  var voice = a ? voiceOf(a) : SIX[0];
+  var voice = a ? voiceOf(a) : OFFERED[0];
   function run() {
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, SPEECH_WAIT_MS) : null;
@@ -347,7 +351,7 @@ function speech(text, who) {
 function openPicker(agentId) {
   var a = agents().filter(function (x) { return x.id === agentId; })[0];
   if (!a) return;
-  var list = VOICES || SIX.map(function (id) { return { id: id, label: labelOf(id), accent: "", gender: "", preview: "/tasks/static/voices/" + id + ".mp3" }; });
+  var list = VOICES || OFFERED.map(function (id) { return { id: id, label: labelOf(id), accent: "", gender: "", preview: "/tasks/static/voices/" + id + ".mp3" }; });
   var current = voiceOf(a);
   picker.setAttribute("data-for", a.id);
   picker.innerHTML = '<h3>Voice for ' + esc(a.name || a.id) + '</h3>' +

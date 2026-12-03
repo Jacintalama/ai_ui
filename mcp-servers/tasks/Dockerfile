@@ -42,6 +42,25 @@ RUN mkdir -p /opt/piper/voices && \
            done \
       && echo "piper installed" ) \
     || echo "piper install skipped (animated narration disabled)"
+# Seven more voices (2026-12-03, for the meeting), free for anything: each
+# was trained on public domain or Apache 2.0 recordings. A layer of their
+# own, so the build keeps the one above and the server's disk grows by
+# these 427 MB only, not by all the voices again.
+RUN if [ -x /opt/piper/piper ]; then \
+      for spec in \
+           "en/en_GB/cori/medium|en_GB-cori-medium" \
+           "en/en_US/kristin/medium|en_US-kristin-medium" \
+           "en/en_US/ljspeech/medium|en_US-ljspeech-medium" \
+           "en/en_US/bryce/medium|en_US-bryce-medium" \
+           "en/en_US/john/medium|en_US-john-medium" \
+           "en/en_US/norman/medium|en_US-norman-medium" \
+           "en/en_US/sam/medium|en_US-sam-medium" ; do \
+             rel="${spec%|*}" ; stem="${spec#*|}" ; \
+             ( curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$rel/$stem.onnx" -o "/opt/piper/voices/$stem.onnx" \
+               && curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$rel/$stem.onnx.json" -o "/opt/piper/voices/$stem.onnx.json" ) \
+               || { rm -f "/opt/piper/voices/$stem.onnx" "/opt/piper/voices/$stem.onnx.json" ; echo "voice $stem skipped" ; } ; \
+           done ; \
+    fi
 COPY . .
 EXPOSE 8210
 # Use standard asyncio event loop — uvloop has issues with async subprocess

@@ -135,7 +135,8 @@ async def test_voices_endpoint_lists_catalog():
     body = r.json()
     assert body["default"] == "amy"
     assert [v["id"] for v in body["voices"]] == [
-        "amy", "ryan", "lessac", "joe", "alan", "alba"]
+        "amy", "ryan", "lessac", "joe", "alan", "alba",
+        "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"]
     assert all("/opt/piper" not in str(v) for v in body["voices"])
     assert all(v["sample_url"].startswith("/tasks/static/voices/") for v in body["voices"])
 
