@@ -600,6 +600,12 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     # to build first. Name an agent and only that agent answers; name nobody
     # and everybody hears it and decides for itself.
     asked = agent_routing.last_user_text(s.messages)
+    # The person's own words, never what they attached (2026-12-03): a
+    # file's block says "data from the file", the Drive agent's word, so a
+    # question with a file on it went to the Drive agent alone, and a "yes"
+    # with a picture on it approved nothing. The agents still read the files
+    # (they are in the conversation); only who answers is decided without them.
+    asked = agent_attach.split(asked)[0]
     # From the meeting: the person's own words, and a host for a message
     # that names nobody (Meet in the office, 2026-12-03).
     meeting = _meeting_words(s.messages)
