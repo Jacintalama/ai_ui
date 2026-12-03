@@ -7,6 +7,7 @@ is kept per agent on the server, so every device sounds the same.
 """
 import asyncio
 import pathlib
+import re
 
 import pytest
 from fastapi import FastAPI
@@ -65,14 +66,19 @@ def test_choose_refuses_a_bad_id_or_voice():
     meet_voice.check_choice("agent-ada", None)
 
 
-def test_the_catalogue_names_the_five_fast_voices_with_previews(client):
+MEETING = ["amy", "lessac", "joe", "alan", "alba",
+           "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"]
+
+
+def test_the_catalogue_names_the_fast_voices_with_previews(client):
     """Ryan is the one "-high" model: 21 s for 400 characters in the
-    container (measured 2026-12-03), so a meeting never waits on him."""
+    container (measured 2026-12-03), so a meeting never waits on him. The
+    seven added that day read 375 characters in 3.9 to 5.3 s."""
     r = client.get("/tasks/agents/voices", headers=HDR)
     assert r.status_code == 200
     body = r.json()
-    assert [v["id"] for v in body["voices"]] == ["amy", "lessac", "joe", "alan", "alba"]
-    assert list(meet_voice.MEET_VOICES) == ["amy", "lessac", "joe", "alan", "alba"]
+    assert [v["id"] for v in body["voices"]] == MEETING
+    assert list(meet_voice.MEET_VOICES) == MEETING
     assert all(v["preview"] == "/tasks/static/voices/%s.mp3" % v["id"] for v in body["voices"])
     assert body["chosen"] == {"agent-ada": "alba"}
 
@@ -223,3 +229,15 @@ async def test_a_person_reading_too_often_is_refused(monkeypatch):
     with pytest.raises(meet_voice.SpeechFailed):
         await meet_voice.speak("three", "amy", email="a@x.com")
     await meet_voice.speak("other", "amy", email="b@x.com")
+
+
+def test_an_automatic_voice_is_always_a_free_one():
+    """With no choice made the meeting picks a voice by the agent's id
+    (meet.js AUTO); only Ada keeps Amy. The page's list is this one."""
+    assert list(meet_voice.FREE_VOICES) == [
+        "joe", "alba", "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam"]
+    js = (pathlib.Path(__file__).resolve().parent.parent
+          / "static" / "office" / "js" / "meet.js").read_text(encoding="utf-8")
+    m = re.search(r"var AUTO = \[([^\]]*)\];", js)
+    assert m, "meet.js has no AUTO list"
+    assert re.findall(r'"([a-z]+)"', m.group(1)) == list(meet_voice.FREE_VOICES)

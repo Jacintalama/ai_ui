@@ -25,19 +25,41 @@ class Voice:
     id: str
     label: str    # friendly name shown in the picker
     accent: str   # "US" | "UK"
-    gender: str   # "Female" | "Male"
+    gender: str   # "Female" | "Male" | "Non-binary"
     model: str    # absolute .onnx path on the render host (server-controlled)
+    #: The licence of the recordings the voice was trained on, from its
+    #: MODEL_CARD in rhasspy/piper-voices v1.0.0 (checked 2026-12-03).
+    licence: str = ""
 
 
 # Ordered curated library. The first entry is the default (Phase 1's voice).
 VOICES: tuple[Voice, ...] = (
-    Voice("amy", "Amy", "US", "Female", f"{_VOICES_DIR}/en_US-amy-medium.onnx"),
-    Voice("ryan", "Ryan", "US", "Male", f"{_VOICES_DIR}/en_US-ryan-high.onnx"),
-    Voice("lessac", "Lessac", "US", "Female", f"{_VOICES_DIR}/en_US-lessac-medium.onnx"),
-    Voice("joe", "Joe", "US", "Male", f"{_VOICES_DIR}/en_US-joe-medium.onnx"),
-    Voice("alan", "Alan", "UK", "Male", f"{_VOICES_DIR}/en_GB-alan-medium.onnx"),
-    Voice("alba", "Alba", "UK", "Female", f"{_VOICES_DIR}/en_GB-alba-medium.onnx"),
+    Voice("amy", "Amy", "US", "Female", f"{_VOICES_DIR}/en_US-amy-medium.onnx",
+          "unclear: Mycroft's mimic3 voices, no licence found"),
+    Voice("ryan", "Ryan", "US", "Male", f"{_VOICES_DIR}/en_US-ryan-high.onnx",
+          "CC BY-NC-SA 4.0, non-commercial"),
+    Voice("lessac", "Lessac", "US", "Female", f"{_VOICES_DIR}/en_US-lessac-medium.onnx",
+          "Lessac Blizzard 2013, research use only"),
+    Voice("joe", "Joe", "US", "Male", f"{_VOICES_DIR}/en_US-joe-medium.onnx", "CC0"),
+    Voice("alan", "Alan", "UK", "Male", f"{_VOICES_DIR}/en_GB-alan-medium.onnx",
+          "Mycroft AI, all rights reserved"),
+    Voice("alba", "Alba", "UK", "Female", f"{_VOICES_DIR}/en_GB-alba-medium.onnx", "CC BY 4.0"),
+    # Added 2026-12-03 for the meeting: free for anything, each read 375
+    # characters in 3.9 to 5.3 s on the server, as fast as Lessac.
+    Voice("cori", "Cori", "UK", "Female", f"{_VOICES_DIR}/en_GB-cori-medium.onnx", "public domain"),
+    Voice("kristin", "Kristin", "US", "Female", f"{_VOICES_DIR}/en_US-kristin-medium.onnx",
+          "public domain"),
+    Voice("ljspeech", "Linda", "US", "Female", f"{_VOICES_DIR}/en_US-ljspeech-medium.onnx",
+          "public domain"),
+    Voice("bryce", "Bryce", "US", "Male", f"{_VOICES_DIR}/en_US-bryce-medium.onnx", "public domain"),
+    Voice("john", "John", "US", "Male", f"{_VOICES_DIR}/en_US-john-medium.onnx", "public domain"),
+    Voice("norman", "Norman", "US", "Male", f"{_VOICES_DIR}/en_US-norman-medium.onnx",
+          "public domain"),
+    Voice("sam", "Sam", "US", "Non-binary", f"{_VOICES_DIR}/en_US-sam-medium.onnx", "Apache 2.0"),
 )
+
+#: Licences that allow anything, a paid product included.
+FREE_LICENCES = frozenset({"public domain", "CC0", "CC BY 4.0", "Apache 2.0"})
 
 _BY_ID: dict[str, Voice] = {v.id: v for v in VOICES}
 DEFAULT_VOICE_ID = VOICES[0].id  # "amy"
@@ -45,6 +67,12 @@ DEFAULT_VOICE_ID = VOICES[0].id  # "amy"
 # One shared sample line so users compare voices apples-to-apples. Used to
 # pre-render the preview clips (see scripts/gen_voice_previews.sh).
 SAMPLE_TEXT = "Hey! This is how your video narration will sound with this voice."
+
+
+def is_free(voice_id: str | None) -> bool:
+    """True when the voice may be used for anything, a paid product included."""
+    v = _BY_ID.get(voice_id or "")
+    return bool(v and v.licence in FREE_LICENCES)
 
 
 def is_valid_voice(voice_id: str | None) -> bool:

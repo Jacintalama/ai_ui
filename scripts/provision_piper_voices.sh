@@ -21,6 +21,13 @@ VOICES=(
   "joe|en/en_US/joe/medium|en_US-joe-medium"
   "alan|en/en_GB/alan/medium|en_GB-alan-medium"
   "alba|en/en_GB/alba/medium|en_GB-alba-medium"
+  "cori|en/en_GB/cori/medium|en_GB-cori-medium"
+  "kristin|en/en_US/kristin/medium|en_US-kristin-medium"
+  "ljspeech|en/en_US/ljspeech/medium|en_US-ljspeech-medium"
+  "bryce|en/en_US/bryce/medium|en_US-bryce-medium"
+  "john|en/en_US/john/medium|en_US-john-medium"
+  "norman|en/en_US/norman/medium|en_US-norman-medium"
+  "sam|en/en_US/sam/medium|en_US-sam-medium"
 )
 
 mkdir -p "$DEST"

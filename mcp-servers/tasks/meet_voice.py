@@ -36,8 +36,14 @@ AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
 MAX_CHOICES = 200
 #: The voices a meeting offers: the video generator's, less Ryan, the one
 #: "-high" model. Measured in the container 2026-12-03 on 400 characters:
-#: Lessac 3.8 s, Alan 4.2 s, Ryan 21 s. Women amy, lessac, alba; men joe, alan.
-MEET_VOICES = ("amy", "lessac", "joe", "alan", "alba")
+#: Lessac 3.8 s, Alan 4.2 s, Ryan 21 s; the seven added that day 3.9 to
+#: 5.3 s on 375. Women amy, lessac, alba, cori, kristin, ljspeech; men joe,
+#: alan, bryce, john, norman; sam non-binary.
+MEET_VOICES = ("amy", "lessac", "joe", "alan", "alba",
+               "cori", "kristin", "ljspeech", "bryce", "john", "norman", "sam")
+#: The ones free for anything (video_voices.is_free): an agent with no voice
+#: chosen gets one of these (meet.js AUTO, kept equal by a test).
+FREE_VOICES = tuple(v for v in MEET_VOICES if video_voices.is_free(v))
 #: The longest answer read out in a meeting: about 25 seconds of speech and
 #: 4 of synthesis. The whole answer is in the meeting's chat.
 SPEAK_MAX_CHARS = 400

@@ -46,7 +46,8 @@ navigator.mediaDevices.getUserMedia = function () {
 
 VOICES = {"voices": [{"id": v, "label": v.title(), "accent": "US", "gender": "Female",
                       "preview": "/tasks/static/voices/%s.mp3" % v}
-                     for v in ["amy", "lessac", "joe", "alan", "alba"]],
+                     for v in ["amy", "lessac", "joe", "alan", "alba", "cori", "kristin",
+                               "ljspeech", "bryce", "john", "norman", "sam"]],
           "chosen": {}}
 
 
@@ -254,7 +255,7 @@ def test_choosing_a_voice(office):
     ada.locator(".meet-voice").click()
     picker = office.locator("dialog.meet .meet-picker")
     picker.wait_for(state="visible")
-    assert picker.locator(".meet-pick").count() == 5
+    assert picker.locator(".meet-pick").count() == 12
     picker.locator('.meet-play[data-voice="alan"]').click()
     office.wait_for_function("() => window.__played.some(s => s.endsWith('/voices/alan.mp3'))")
     picker.locator('.meet-choose[data-voice="alan"]').click()
@@ -325,7 +326,10 @@ def test_every_automatic_voice_is_one_the_meeting_offers(browser, monkeypatch):
         _meet(pg)
         labels = pg.locator("dialog.meet .meet-tile .meet-voice").all_inner_texts()
         assert len(labels) == 10
-        assert set(labels) <= {"Amy", "Lessac", "Joe", "Alan", "Alba"}, labels
+        # Ada keeps Amy; everyone else gets a voice free for anything.
+        assert labels[0] == "Amy", labels
+        free = {"Joe", "Alba", "Cori", "Kristin", "Ljspeech", "Bryce", "John", "Norman", "Sam"}
+        assert set(labels[1:]) <= free, labels
     finally:
         pg.close()
         pg.srv.shutdown()
