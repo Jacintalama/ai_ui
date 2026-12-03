@@ -360,6 +360,13 @@
   //: after every phrase); it is started again with the words kept, this
   //: many times at most in one turn.
   var RESTARTS_MAX = 20;
+  //: In a meeting the mic restarts without a cap, so two things end it
+  //: instead (final review, 2026-12-03): an error that will only happen
+  //: again (no microphone, offline), and a recogniser that keeps ending the
+  //: moment it starts, QUICK_MAX times in a row within QUICK_MS each.
+  var HARD_ERRORS = /^(audio-capture|network|language-not-supported|bad-grammar)$/;
+  var QUICK_MS = 1000;
+  var QUICK_MAX = 5;
   var LISTENING = null;        // the turn being heard: see listen()
   var CONVO = null;            // the composer a spoken conversation is in
   //: True from a spoken message until its answer is being read or its
@@ -484,6 +491,30 @@
 
   function micOf(form) { return form ? form.querySelector(".ap-mic") : null; }
 
+  //: Inside the office's meeting (Meet, 2026-12-03), which moves the team
+  //: window into itself and marks it data-meet. Every meeting rule below is
+  //: behind this, so the dock and the agents page are exactly as before.
+  function meetOf(el) { return !!(el && el.closest && el.closest("[data-meet]")); }
+
+  //: The meeting's listening ended by itself, and why (aiui:listening).
+  function listeningEnded(why) {
+    try {
+      document.dispatchEvent(new CustomEvent("aiui:listening",
+        { detail: { on: false, why: why || "" } }));
+    } catch (e) { /* an old browser: the Mic button stays as it was */ }
+  }
+
+  //: Who is being read now, for the meeting's tiles (an aiui:speaking event).
+  var SPEAKING = null;
+  function speaking(who, on) {
+    if (!on && SPEAKING === null) return;
+    SPEAKING = on ? (who || "") : null;
+    try {
+      document.dispatchEvent(new CustomEvent("aiui:speaking",
+        { detail: { who: who || "", on: !!on } }));
+    } catch (e) { /* an old browser: no tile lights up, nothing breaks */ }
+  }
+
   function showMic(form) {
     var b = micOf(form);
     if (!b) return;
@@ -535,6 +566,7 @@
       try { PLAYING.pause(); } catch (e) { /* gone */ }
       PLAYING = null;
     }
+    if (SPEAKING !== null) speaking(SPEAKING, false);
     showMics();
   }
 
@@ -568,6 +600,9 @@
     var input = form.querySelector('input[name="message"]');
     if (!input) return;
     stopReading();
+    // In a meeting the mic stays open until the meeting's Mic button or End
+    // meeting: silence is not the end of it, nor is the browser stopping.
+    var meeting = meetOf(form);
     var rec;
     try { rec = new Recognition(); } catch (e) { return; }
     rec.lang = navigator.language || "en-US";
@@ -578,11 +613,14 @@
     var turn = { form: form, rec: rec, kept: keep ? keep.said : "", said: keep ? keep.said : "",
                  restarts: keep ? keep.restarts : 0, ending: "", quiet: null, idle: null,
                  until: keep ? keep.until : Date.now() + TALK_MS.idle,
-                 placeholder: keep ? keep.placeholder : input.placeholder };
+                 placeholder: keep ? keep.placeholder : input.placeholder,
+                 began: Date.now(), quick: keep ? keep.quick || 0 : 0, why: "" };
     LISTENING = turn;
     if (!turn.said) {
-      turn.idle = setTimeout(function () { finish(turn, "drop"); },
-                             Math.max(0, turn.until - Date.now()));
+      if (!meeting) {
+        turn.idle = setTimeout(function () { finish(turn, "drop"); },
+                               Math.max(0, turn.until - Date.now()));
+      }
     } else {
       turn.quiet = setTimeout(function () { finish(turn, "send"); }, quietFor(turn.said));
     }
@@ -604,9 +642,15 @@
     rec.onerror = function (ev) {
       var why = ev && ev.error;
       if (why === "not-allowed" || why === "service-not-allowed") {
+        turn.why = why;
         finish(turn, "drop");
         note(threadOf(form), "The microphone is blocked. Allow it for this " +
           "site in the browser's settings, then press Talk again.");
+      } else if (meeting && why && HARD_ERRORS.test(why)) {
+        // It would only happen again on every restart: said once, by the
+        // meeting, instead of a note a second.
+        turn.why = why;
+        finish(turn, "drop");
       } else if (why && why !== "no-speech" && why !== "aborted") {
         note(threadOf(form), "Could not hear that (" + why + "). Try again, " +
           "or type it.");
@@ -620,11 +664,16 @@
       }
       clearTimeout(turn.quiet);
       clearTimeout(turn.idle);
-      if (!turn.ending && turn.restarts < RESTARTS_MAX) {
+      var quick = !turn.said && Date.now() - turn.began < QUICK_MS ? turn.quick + 1 : 0;
+      if (!turn.ending && meeting && quick >= QUICK_MAX) {
+        turn.ending = "drop";
+        turn.why = "unstable";
+      }
+      if (!turn.ending && (meeting || turn.restarts < RESTARTS_MAX)) {
         // The browser stopped, not the person: go on listening.
         LISTENING = null;
         listen(form, { said: turn.said, restarts: turn.restarts + 1,
-                       until: turn.until, placeholder: turn.placeholder });
+                       until: turn.until, placeholder: turn.placeholder, quick: quick });
         return;
       }
       LISTENING = null;
@@ -632,9 +681,12 @@
       var said = turn.ending === "drop" ? "" : turn.said;
       if (!said) {
         // Nothing said, or Done before a word: the conversation is over.
-        if (CONVO === form) CONVO = null;
+        // Not for a meeting message typed while listening: the mic opens
+        // again once its answers have been read.
+        if (CONVO === form && !turn.keepConvo) CONVO = null;
         input.value = "";
         showMic(form);
+        if (meeting && turn.why) listeningEnded(turn.why);
         return;
       }
       showMic(form);
@@ -680,6 +732,29 @@
     listen(form);
   });
 
+  //: For the meeting's own Mic button and its speaker tiles.
+  window.aiuiTalk = {
+    canListen: !!Recognition,
+    start: function (form) {
+      if (!Recognition || !form) return false;
+      if (LISTENING && LISTENING.form === form) return true;
+      if (LISTENING) finish(LISTENING, "drop");
+      CONVO = form;
+      CONVO_WAITING = false;
+      listen(form);
+      return true;
+    },
+    stop: function (form) {
+      if (!form || CONVO === form) CONVO = null;
+      if (LISTENING && (!form || LISTENING.form === form)) finish(LISTENING, "drop");
+    },
+    listening: function (form) { return !!(LISTENING && LISTENING.form === form); },
+    //: Listen again once nothing is being read or still on its way, the way
+    //: the conversation reopens the mic by itself after an answer.
+    resume: function (form) { if (form && CONVO === form) listenAgainSoon(); },
+    stopReading: stopReading
+  };
+
   //: A spoken message turns reading on for its thread; a typed one turns
   //: it off. Capture, so it is decided before htmx sends anything.
   document.addEventListener("submit", function (e) {
@@ -694,6 +769,17 @@
     if (VOICE_SEND === form) {
       el.setAttribute("data-voice", "1");
       if (CONVO === form) CONVO_WAITING = true;
+    } else if (meetOf(form)) {
+      // A meeting reads every answer, typed or spoken. A message typed while
+      // the mic is open puts that turn away, so the mic does not hear the
+      // answer being read; it opens again once the reading is over.
+      el.setAttribute("data-voice", "1");
+      if (LISTENING && LISTENING.form === form) {
+        LISTENING.keepConvo = true;
+        finish(LISTENING, "drop");
+      }
+      if (CONVO === form) CONVO_WAITING = true;
+      stopReading();
     } else {
       // Typing ends a spoken conversation, and its reading.
       el.removeAttribute("data-voice");
@@ -711,6 +797,15 @@
     if (!el || el.getAttribute("data-voice") !== "1" || !e.detail.successful) return;
     var got = /data-at="([^"]+)"/.exec((e.detail.xhr && e.detail.xhr.responseText) || "");
     if (got) el.setAttribute("data-voice-since", got[1]);
+  });
+
+  //: A meeting message that did not go (refused, or the network): nothing
+  //: is coming to read, so the mic opens again rather than waiting for ever.
+  document.body.addEventListener("htmx:afterRequest", function (e) {
+    var form = e.detail && e.detail.elt;
+    if (!form || !form.classList || !form.classList.contains("ap-composer")) return;
+    if (e.detail.successful || !meetOf(form)) return;
+    if (CONVO === form) { CONVO_WAITING = false; listenAgainSoon(); }
   });
 
   //: A conversation loaded into a thread (the agents page swaps the one
@@ -746,7 +841,11 @@
     return words;
   }
 
-  function fetchSpeech(text, who) {
+  function fetchSpeech(text, who, el) {
+    // The meeting reads in its own voices (Piper, chosen per agent).
+    if (meetOf(el) && window.AIUI_MEET && typeof window.AIUI_MEET.speech === "function") {
+      return Promise.resolve().then(function () { return window.AIUI_MEET.speech(text, who); });
+    }
     return voiceFor(who).then(function (voice) {
       return fetch("/api/v1/audio/speech", {
         method: "POST", headers: authHeaders(),
@@ -771,9 +870,13 @@
       if (next.cancelled) return;
       var a = new Audio(url);
       PLAYING = a;
+      speaking(next.who, true);
+      var over = false;
       function done() {
+        if (over) return;
+        over = true;
         try { URL.revokeObjectURL(url); } catch (e) { /* fine */ }
-        if (PLAYING === a) PLAYING = null;
+        if (PLAYING === a) { PLAYING = null; speaking(next.who, false); }
         playNext();
       }
       a.onended = done;
@@ -820,7 +923,7 @@
       SAID[key] = 1;
       if (CONVO && el === threadOf(CONVO)) CONVO_WAITING = false;
       if (room && who) words = who + ". " + words;
-      SAYING.push({ audio: fetchSpeech(words, who) });
+      SAYING.push({ audio: fetchSpeech(words, who, el), who: who });
     });
     playNext();
   }

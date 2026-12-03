@@ -62,6 +62,9 @@ class RoomSession:
     #: round that answers it, which hands them to its agents. Memory only,
     #: never saved, and dropped when that round ends.
     pictures: dict[str, list] = field(default_factory=dict)
+    #: turn id -> {"meet": True, "words": typed} for a message sent from the
+    #: meeting while a round was running; put on its turn when it is drained.
+    queued_meet: dict[str, dict] = field(default_factory=dict)
     last_used: float = field(default_factory=time.time)
     #: The saved conversation this session is working on, or None before the
     #: first message has been sent.

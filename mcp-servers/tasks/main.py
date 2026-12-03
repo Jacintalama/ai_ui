@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from db import init_db
 from routes_account import router as account_router
 from routes_agent_chat import router as agent_chat_router
+from routes_meet import router as meet_router
 from routes_agent_jobs import router as agent_jobs_router
 from routes_agent_debug import router as agent_debug_router
 from routes_agent_turn import router as agent_turn_router
@@ -212,6 +213,7 @@ app.include_router(approvals_router, prefix="/api/tasks")  # /api/tasks/approval
 app.include_router(events_router, prefix="/api/tasks")  # /api/tasks/events/hooks: events out (signed in)
 app.include_router(agent_turn_router)  # /agents/turn — internal only (X-Internal-Secret)
 app.include_router(agent_chat_router)  # /tasks/agents/chat, the panel
+app.include_router(meet_router)  # /tasks/agents/voices and /speech, the meeting
 app.include_router(agent_jobs_router)  # /tasks/agents/jobs, a team job's plan card
 app.include_router(agent_debug_router)  # /tasks/agents/debug, plain tables of decisions and runs
 app.include_router(account_router)  # /account — internal only (X-Internal-Secret)
