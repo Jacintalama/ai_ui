@@ -43,6 +43,9 @@ simple" direction, applied to the office.
   with six voices (`video_voices.py`: alan, alba, amy, joe, lessac, ryan).
   Measured live 2026-12-03: a five second sentence in about 2 s, cold.
 
+Approved 2026-12-03 ("exactly like that ... we build that"), with the
+mockup at https://claude.ai/artifact/LD5EdMay4dTVi4bMzoV8Sw as the look.
+
 ## Decided with me (2026-12-03)
 
 1. **A Meet screen inside the office** (option A). Not Open WebUI's call
@@ -98,6 +101,12 @@ simple" direction, applied to the office.
   rule that typing turns reading off does not apply inside it).
 - Mic on stays on until I press it off: silence does not end the
   meeting's listening (the dock's 8 s idle stop does not apply inside it).
+- Pictures and files (asked 2026-12-03): the meeting's Chat has the same
+  attach button as the office chat (a picture, a PDF or a text file,
+  `agent_attach` rules and caps unchanged). An attached picture goes to the
+  agent that answers, which sees it, and is described into the
+  conversation as today, so later turns know it. Only camera stills skip
+  the description.
 - Camera on: each sent message carries one JPEG still (the same size cap
   as an attached picture, `PIC_EDGE`) through the existing picture path.
 - End meeting stops listening, stops reading, and turns the camera off (every
