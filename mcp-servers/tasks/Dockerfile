@@ -22,6 +22,9 @@ RUN python -m playwright install --with-deps chromium
 # in (the ids/stems MUST match video_voices.py + provision_piper_voices.sh) —
 # else picking a non-default voice yields a silent video. Each voice is fetched
 # independently so one bad download only drops that voice, not the whole set.
+# PINNED to the library's v1.0.0 release (2026-12-03): on its main branch the
+# amy, joe and alba settings files moved to a format this 2023 binary cannot
+# read ("Phonemes must be one codepoint"), and those voices crashed Piper.
 RUN mkdir -p /opt/piper/voices && \
     ( curl -fsSL "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_$(uname -m).tar.gz" -o /tmp/piper.tgz \
       && tar -xzf /tmp/piper.tgz -C /opt && rm -f /tmp/piper.tgz \
@@ -33,8 +36,8 @@ RUN mkdir -p /opt/piper/voices && \
            "en/en_GB/alan/medium|en_GB-alan-medium" \
            "en/en_GB/alba/medium|en_GB-alba-medium" ; do \
              rel="${spec%|*}" ; stem="${spec#*|}" ; \
-             ( curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/main/$rel/$stem.onnx" -o "/opt/piper/voices/$stem.onnx" \
-               && curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/main/$rel/$stem.onnx.json" -o "/opt/piper/voices/$stem.onnx.json" ) \
+             ( curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$rel/$stem.onnx" -o "/opt/piper/voices/$stem.onnx" \
+               && curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$rel/$stem.onnx.json" -o "/opt/piper/voices/$stem.onnx.json" ) \
                || echo "voice $stem skipped" ; \
            done \
       && echo "piper installed" ) \

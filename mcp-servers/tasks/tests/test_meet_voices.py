@@ -59,23 +59,28 @@ def test_choose_refuses_a_bad_id_or_voice():
         meet_voice.check_choice("../x", "amy")
     with pytest.raises(ValueError):
         meet_voice.check_choice("agent-ada", "siri")
+    with pytest.raises(ValueError):
+        meet_voice.check_choice("agent-ada", "ryan")
     meet_voice.check_choice("agent-ada", "amy")
     meet_voice.check_choice("agent-ada", None)
 
 
-def test_the_catalogue_names_the_six_voices_with_previews(client):
+def test_the_catalogue_names_the_five_fast_voices_with_previews(client):
+    """Ryan is the one "-high" model: 21 s for 400 characters in the
+    container (measured 2026-12-03), so a meeting never waits on him."""
     r = client.get("/tasks/agents/voices", headers=HDR)
     assert r.status_code == 200
     body = r.json()
-    assert [v["id"] for v in body["voices"]] == [v.id for v in video_voices.VOICES]
+    assert [v["id"] for v in body["voices"]] == ["amy", "lessac", "joe", "alan", "alba"]
+    assert list(meet_voice.MEET_VOICES) == ["amy", "lessac", "joe", "alan", "alba"]
     assert all(v["preview"] == "/tasks/static/voices/%s.mp3" % v["id"] for v in body["voices"])
     assert body["chosen"] == {"agent-ada": "alba"}
 
 
 def test_choosing_and_clearing_a_voice(client):
-    r = client.put("/tasks/agents/voices/agent-kai", json={"voice": "ryan"}, headers=HDR)
+    r = client.put("/tasks/agents/voices/agent-kai", json={"voice": "alan"}, headers=HDR)
     assert r.status_code == 204
-    assert client.store["agent-kai"] == "ryan"
+    assert client.store["agent-kai"] == "alan"
     r = client.put("/tasks/agents/voices/agent-kai", json={"voice": None}, headers=HDR)
     assert r.status_code == 204 and "agent-kai" not in client.store
     r = client.put("/tasks/agents/voices/agent-kai", json={"voice": "siri"}, headers=HDR)
@@ -100,6 +105,7 @@ def test_speech_caps_the_text_and_runs_piper_with_the_voice_model(client, monkey
     assert r.status_code == 200
     assert r.headers["content-type"] == "audio/wav"
     assert r.content == b"RIFFfake"
+    assert meet_voice.SPEAK_MAX_CHARS == 400
     assert len(got["text"]) <= meet_voice.SPEAK_MAX_CHARS
     assert got["text"].endswith(".")
     assert got["model"] == video_voices.resolve_model("joe")
@@ -156,3 +162,64 @@ async def test_a_piper_that_hangs_is_stopped_and_fails(monkeypatch, tmp_path):
                         lambda model, out: ["-c", "import time; time.sleep(30)"])
     with pytest.raises(meet_voice.SpeechFailed):
         await meet_voice._run_piper("model.onnx", "hello")
+
+
+# --- the voices load, and readings are bounded (final review, 2026-12-03) -----
+
+def test_the_voice_files_are_pinned_to_a_release_piper_can_read():
+    """Amy, Joe and Alba crashed Piper ("Phonemes must be one codepoint"):
+    their settings files on the library's main branch moved to a format the
+    2023 binary cannot read. v1.0.0's files work (tried in the container)."""
+    root = HERE.parents[1]
+    for path in (HERE / "Dockerfile", root / "scripts" / "provision_piper_voices.sh"):
+        text = path.read_text(encoding="utf-8")
+        assert "piper-voices/resolve/v1.0.0" in text, path
+        assert "piper-voices/resolve/main" not in text, path
+
+
+def _slow(seconds):
+    async def run(model, text):
+        await asyncio.sleep(seconds)
+        return b"RIFF"
+    return run
+
+
+async def test_one_reading_at_a_time_per_person(monkeypatch):
+    monkeypatch.setattr(meet_voice, "_run_piper", _slow(0.3))
+    first = asyncio.create_task(meet_voice.speak("one", "amy", email="a@x.com"))
+    await asyncio.sleep(0.05)
+    with pytest.raises(meet_voice.SpeechFailed):
+        await asyncio.wait_for(meet_voice.speak("two", "amy", email="a@x.com"), 0.2)
+    assert await first == b"RIFF"
+
+
+async def test_too_many_waiting_is_refused_at_once(monkeypatch):
+    monkeypatch.setattr(meet_voice, "_run_piper", _slow(0.4))
+    monkeypatch.setattr(meet_voice, "MAX_WAITING", 2)
+    held = [asyncio.create_task(meet_voice.speak("x", "amy", email="p%d@x.com" % i))
+            for i in range(3)]          # one reading, two waiting
+    await asyncio.sleep(0.05)
+    with pytest.raises(meet_voice.SpeechFailed):
+        await asyncio.wait_for(meet_voice.speak("y", "amy", email="late@x.com"), 0.1)
+    await asyncio.gather(*held)
+
+
+async def test_a_wait_longer_than_the_timeout_is_refused(monkeypatch):
+    monkeypatch.setattr(meet_voice, "_run_piper", _slow(0.6))
+    monkeypatch.setattr(meet_voice, "TIMEOUT_SEC", 0.2)
+    first = asyncio.create_task(meet_voice.speak("one", "amy", email="a@x.com"))
+    await asyncio.sleep(0.05)
+    with pytest.raises(meet_voice.SpeechFailed):
+        await meet_voice.speak("two", "amy", email="b@x.com")
+    await first
+
+
+async def test_a_person_reading_too_often_is_refused(monkeypatch):
+    monkeypatch.setattr(meet_voice, "_run_piper", _slow(0))
+    monkeypatch.setattr(meet_voice, "PER_MINUTE", 2)
+    monkeypatch.setattr(meet_voice, "_RECENT", {})
+    await meet_voice.speak("one", "amy", email="a@x.com")
+    await meet_voice.speak("two", "amy", email="a@x.com")
+    with pytest.raises(meet_voice.SpeechFailed):
+        await meet_voice.speak("three", "amy", email="a@x.com")
+    await meet_voice.speak("other", "amy", email="b@x.com")

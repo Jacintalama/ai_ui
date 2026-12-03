@@ -31,6 +31,8 @@ window.__fakeMeet = { speech: function (text, who) {
   return Promise.resolve("blob:meet-" + window.__meetSpoken.length);
 } };
 document.addEventListener("aiui:speaking", function (e) { window.__speaking.push(e.detail); });
+window.__listening = [];
+document.addEventListener("aiui:listening", function (e) { window.__listening.push(e.detail); });
 """
 
 
@@ -88,9 +90,13 @@ def test_in_a_meeting_silence_does_not_end_listening(office):
     office.wait_for_function("() => window.__recs.length && window.__recs.at(-1).started")
     office.wait_for_timeout(talk.IDLE * 2 + 500)
     assert office.evaluate("() => window.aiuiTalk.listening(%s)" % form) is True
-    # The browser ending recognition by itself, more often than Talk allows.
+    # The browser ending recognition by itself, more often than Talk allows,
+    # each after a while (as Chrome does after a stretch of silence), so it
+    # is not the recogniser dying at once (that is the "unstable" test).
+    office.evaluate("() => { const real = Date.now; window.__off = 0;"
+                    " Date.now = () => real() + window.__off; }")
     for _ in range(25):
-        office.evaluate("() => window.__cut()")
+        office.evaluate("() => { window.__off += 1500; window.__cut(); }")
     assert office.evaluate("() => window.aiuiTalk.listening(%s)" % form) is True
     office.evaluate("() => window.aiuiTalk.stop(%s)" % form)
     office.wait_for_timeout(300)
@@ -145,3 +151,71 @@ def test_a_failed_reading_is_skipped_and_listening_goes_on(office):
     office.wait_for_function("n => window.__recs.length > n && window.__recs.at(-1).started",
                              arg=recs)
     assert office.errors == [], office.errors
+
+
+# --- final review fixes (2026-12-03) -------------------------------------------
+
+FORM = "document.querySelector('#cw-team .ap-composer')"
+
+
+def _start(pg):
+    pg.evaluate("() => window.aiuiTalk.start(%s)" % FORM)
+    pg.wait_for_function("() => window.__recs.length && window.__recs.at(-1).started")
+
+
+def test_in_a_meeting_a_hard_mic_error_stops_listening_and_says_why(office):
+    """A desktop with no mic, or offline: the error used to restart the
+    recogniser for ever, a note each time."""
+    _into_meeting(office)
+    _start(office)
+    office.evaluate("() => { const r = window.__recs.at(-1);"
+                    " r.onerror({ error: 'audio-capture' }); r.onend(); }")
+    office.wait_for_timeout(400)
+    assert office.evaluate("() => window.aiuiTalk.listening(%s)" % FORM) is False
+    assert office.evaluate("() => window.__recs.length") == 1
+    assert office.evaluate("() => window.__listening.at(-1)") == {"on": False, "why": "audio-capture"}
+
+
+def test_a_recogniser_that_keeps_dying_at_once_is_given_up(office):
+    _into_meeting(office)
+    _start(office)
+    for _ in range(8):
+        office.evaluate("() => window.__cut()")
+    office.wait_for_timeout(200)
+    assert office.evaluate("() => window.aiuiTalk.listening(%s)" % FORM) is False
+    assert office.evaluate("() => window.__recs.length") <= 6
+    assert office.evaluate("() => window.__listening.at(-1).why") == "unstable"
+
+
+def test_a_failed_meeting_send_reopens_the_mic(office):
+    _into_meeting(office)
+    _start(office)
+    office.route("**/tasks/agents/chat/send", lambda r: r.fulfill(status=500, body="no"))
+    recs = office.evaluate("() => window.__recs.length")
+    box = office.locator("#cw-team .ap-composer input[name=message]")
+    box.fill("this one fails")
+    box.press("Enter")
+    office.wait_for_function("n => window.__recs.length > n && window.__recs.at(-1).started", arg=recs)
+    assert office.evaluate("() => window.aiuiTalk.listening(%s)" % FORM) is True
+
+
+def test_resume_waits_for_a_round_still_answering(office):
+    """Tapping a speaker stops them; the mic must not open while the next
+    agent's answer is still on its way, or it hears that agent."""
+    _into_meeting(office)
+    office.evaluate("() => { window.__hold = true; }")
+    _start(office)
+    turns = office.locator("#agent-thread .aturn").count()
+    office.evaluate("() => window.__say('everyone answer: are we ready')")
+    office.wait_for_function("n => document.querySelectorAll('#agent-thread .aturn').length > n", arg=turns)
+    talk._answer(office, "Ada", "Yes.")
+    office.wait_for_function("() => window.__played.length === 1")
+    office.evaluate("() => document.querySelector('#agent-thread').insertAdjacentHTML('beforeend',"
+                    " '<div class=\"astream\" sse-connect=\"/x\" id=\"fake-stream\"></div>')")
+    recs = office.evaluate("() => window.__recs.length")
+    office.evaluate("() => { window.aiuiTalk.stopReading(); window.aiuiTalk.resume(%s); }" % FORM)
+    office.wait_for_timeout(400)
+    assert office.evaluate("() => window.__recs.length") == recs
+    office.evaluate("() => { document.getElementById('fake-stream').remove();"
+                    " window.aiuiTalk.resume(%s); }" % FORM)
+    office.wait_for_function("n => window.__recs.length > n", arg=recs)

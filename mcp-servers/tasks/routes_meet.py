@@ -44,7 +44,9 @@ async def voices(user: CurrentUser = Depends(current_user)) -> dict:
     return {
         "voices": [{"id": v["id"], "label": v["label"], "accent": v["accent"],
                     "gender": v["gender"], "preview": v["sample_url"]}
-                   for v in video_voices.voice_catalog()],
+                   for v in sorted((x for x in video_voices.voice_catalog()
+                                    if x["id"] in meet_voice.MEET_VOICES),
+                                   key=lambda x: meet_voice.MEET_VOICES.index(x["id"]))],
         "chosen": mine,
     }
 
@@ -68,7 +70,7 @@ async def choose_voice(agent_id: str, body: VoiceIn,
 async def speech(body: SpeechIn,
                  user: CurrentUser = Depends(current_user)) -> Response:
     try:
-        audio = await meet_voice.speak(body.text, body.voice)
+        audio = await meet_voice.speak(body.text, body.voice, email=user.email)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Nothing to read.") from exc
     except meet_voice.SpeechFailed as exc:

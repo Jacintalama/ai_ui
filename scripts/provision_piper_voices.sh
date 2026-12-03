@@ -9,7 +9,8 @@
 # the allowlist in mcp-servers/tasks/video_voices.py.
 set -euo pipefail
 
-BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main"
+# Pinned to v1.0.0: main's settings files crash the 2023 Piper binary (2026-12-03).
+BASE="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
 DEST="/opt/piper/voices"
 
 # voice_id | repo_relative_dir | file_stem

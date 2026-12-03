@@ -18,10 +18,15 @@ import { esc, authHeaders } from "./util.js";
 var S = null, opts = null;
 var dlg = null, stage = null, chatBox = null, captions = null, line = null, picker = null;
 var win = null, form = null, home = null, watcher = null, clock = null, started = 0;
-var micOn = false, cam = null, speakingWho = null;
+var micOn = false, cam = null, camWanted = false, camPending = false, speakingWho = null;
+//: Readings are asked for one at a time, each given up after SPEECH_WAIT_MS
+//: (the server also allows one per person at a time).
+var speechQueue = Promise.resolve();
+var SPEECH_WAIT_MS = 40000;
 var VOICES = null, CHOSEN = {};
-//: The six voices, in video_voices.VOICES order, until the server's list lands.
-var SIX = ["amy", "ryan", "lessac", "joe", "alan", "alba"];
+//: The meeting's five voices, meet_voice.MEET_VOICES order (Ryan, the slow
+//: "-high" model, is the video generator's only), until the server's list lands.
+var SIX = ["amy", "lessac", "joe", "alan", "alba"];
 //: A still is shrunk to this long edge, as an attached picture is (PIC_EDGE).
 var STILL_EDGE = 1600;
 var STILL_NAME = "camera.jpg";
@@ -98,7 +103,7 @@ function build() {
     var t = e.target;
     if (t.closest(".meet-end")) { end(); return; }
     if (t.closest(".meet-mic")) { setMic(!micOn); return; }
-    if (t.closest(".meet-camera")) { setCamera(!cam); return; }
+    if (t.closest(".meet-camera")) { setCamera(!camWanted); return; }
     if (t.closest(".meet-chatbtn")) { setChat(chatBox.hidden); return; }
     var pickBtn = t.closest(".meet-voice");
     if (pickBtn) { openPicker(pickBtn.closest(".meet-tile").getAttribute("data-agent-id")); return; }
@@ -118,9 +123,14 @@ function build() {
   if (window.ResizeObserver) new ResizeObserver(fit).observe(stage);
 }
 
+//: Tap a speaker: that reading stops, and the mic reopens only once nothing
+//: else is being read or still on its way (resume), so it never hears the
+//: next agent of the round as you.
 function stopSpeaker() {
-  if (window.aiuiTalk) window.aiuiTalk.stopReading();
-  if (micOn && window.aiuiTalk && form) window.aiuiTalk.start(form);
+  var talk = window.aiuiTalk;
+  if (!talk) return;
+  talk.stopReading();
+  if (micOn && form && talk.resume) talk.resume(form);
 }
 
 function say(words) {
@@ -266,13 +276,27 @@ function loadVoices() {
 function speech(text, who) {
   var a = agentByName(who);
   var voice = a ? voiceOf(a) : SIX[0];
-  return fetch("/tasks/agents/speech", {
-    method: "POST", headers: authHeaders(), credentials: "include",
-    body: JSON.stringify({ text: text, voice: voice })
-  }).then(function (r) {
-    if (!r.ok) throw new Error("speech " + r.status);
-    return r.blob();
-  }).then(function (blob) { return URL.createObjectURL(blob); });
+  function run() {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, SPEECH_WAIT_MS) : null;
+    return fetch("/tasks/agents/speech", {
+      method: "POST", headers: authHeaders(), credentials: "include",
+      body: JSON.stringify({ text: text, voice: voice }),
+      signal: ctl ? ctl.signal : undefined
+    }).then(function (r) {
+      if (!r.ok) throw new Error("speech " + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      clearTimeout(timer);
+      return URL.createObjectURL(blob);
+    }, function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
+  }
+  var p = speechQueue.then(run, run);
+  speechQueue = p.catch(function () { /* the next one goes anyway */ });
+  return p;
 }
 
 function openPicker(agentId) {
@@ -320,11 +344,29 @@ function chooseVoice(agentId, voice) {
 
 // --- mic, camera, chat ----------------------------------------------------------
 
+//: Listening ended by itself (agent-chat.js): the button says so, and why.
+var MIC_LINES = {
+  "not-allowed": "The microphone is blocked. Allow it for this site, then press Mic.",
+  "service-not-allowed": "The microphone is blocked. Allow it for this site, then press Mic.",
+  "audio-capture": "No microphone was found. Connect one, then press Mic.",
+  "network": "Listening could not reach the internet. Press Mic to try again, or type in Chat."
+};
+document.addEventListener("aiui:listening", function (e) {
+  var d = e.detail || {};
+  if (!dlg || !dlg.open || d.on) return;
+  showMic(false);
+  say(MIC_LINES[d.why] || "Listening stopped. Press Mic to start again.");
+});
+
 function setMic(on) {
   var talk = window.aiuiTalk;
   if (!talk || !talk.canListen || !form) on = false;
   else if (on) on = talk.start(form) !== false;
   else talk.stop(form);
+  showMic(on);
+}
+
+function showMic(on) {
   micOn = !!on;
   var b = dlg.querySelector(".meet-mic");
   b.setAttribute("aria-pressed", String(micOn));
@@ -342,21 +384,28 @@ function setCamera(on) {
     if (box) box.classList.toggle("live", live);
   }
   var video = stage.querySelector(".meet-you video");
+  camWanted = !!on;
   if (!on) {
-    if (cam) cam.getTracks().forEach(function (t) { try { t.stop(); } catch (e) { /* gone */ } });
+    stopStream(cam);
     cam = null;
     if (video) { video.srcObject = null; video.hidden = true; }
     show(false);
     return;
   }
+  // Already on, or a request is already out: a second press before the
+  // browser answered must not open a second camera.
+  if (cam || camPending) return;
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
     say("This browser cannot share a camera here. The meeting goes on by voice.");
     show(false);
     return;
   }
+  camPending = true;
   navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
     .then(function (stream) {
-      if (!dlg.open) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      camPending = false;
+      // Turned off, or the meeting ended, while the browser was asking.
+      if (!camWanted || !dlg.open || cam) { stopStream(stream); return; }
       cam = stream;
       if (video) {
         video.srcObject = stream;
@@ -368,10 +417,17 @@ function setCamera(on) {
       show(true);
     })
     .catch(function () {
+      camPending = false;
+      camWanted = false;
       cam = null;
       say("The camera is blocked or missing. Allow it for this site, then press Camera again.");
       show(false);
     });
+}
+
+function stopStream(stream) {
+  if (!stream) return;
+  stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) { /* gone */ } });
 }
 
 //: One still from the camera, as a file the composer sends like a picture.

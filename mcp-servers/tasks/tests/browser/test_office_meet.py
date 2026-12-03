@@ -27,7 +27,9 @@ TEN = [{"id": "agent-%s-%02d" % (n.lower(), i), "name": n,
 
 CAMERA = """
 window.__tracks = [];
+window.__made = 0;
 window.__gum = 0;
+window.__gumDelay = 0;
 window.__blockCamera = false;
 navigator.mediaDevices = navigator.mediaDevices || {};
 navigator.mediaDevices.getUserMedia = function () {
@@ -37,14 +39,14 @@ navigator.mediaDevices.getUserMedia = function () {
   const g = c.getContext("2d");
   (function paint() { g.fillStyle = "#3a6"; g.fillRect(0, 0, 320, 240); requestAnimationFrame(paint); })();
   const s = c.captureStream(15);
-  s.getTracks().forEach(t => { const stop = t.stop.bind(t); t.stop = () => { window.__tracks.push("stopped"); stop(); }; });
-  return Promise.resolve(s);
+  s.getTracks().forEach(t => { window.__made++; const stop = t.stop.bind(t); t.stop = () => { window.__tracks.push("stopped"); stop(); }; });
+  return new Promise(res => setTimeout(() => res(s), window.__gumDelay));
 };
 """
 
 VOICES = {"voices": [{"id": v, "label": v.title(), "accent": "US", "gender": "Female",
                       "preview": "/tasks/static/voices/%s.mp3" % v}
-                     for v in ["amy", "ryan", "lessac", "joe", "alan", "alba"]],
+                     for v in ["amy", "lessac", "joe", "alan", "alba"]],
           "chosen": {}}
 
 
@@ -252,14 +254,78 @@ def test_choosing_a_voice(office):
     ada.locator(".meet-voice").click()
     picker = office.locator("dialog.meet .meet-picker")
     picker.wait_for(state="visible")
-    assert picker.locator(".meet-pick").count() == 6
-    picker.locator('.meet-play[data-voice="ryan"]').click()
-    office.wait_for_function("() => window.__played.some(s => s.endsWith('/voices/ryan.mp3'))")
-    picker.locator('.meet-choose[data-voice="ryan"]').click()
+    assert picker.locator(".meet-pick").count() == 5
+    picker.locator('.meet-play[data-voice="alan"]').click()
+    office.wait_for_function("() => window.__played.some(s => s.endsWith('/voices/alan.mp3'))")
+    picker.locator('.meet-choose[data-voice="alan"]').click()
     office.wait_for_timeout(200)
     assert office.puts[-1][0].endswith("/tasks/agents/voices/agent-ada-0001")
-    assert office.puts[-1][1] == {"voice": "ryan"}
-    assert ada.locator(".meet-voice").inner_text() == "Ryan"
+    assert office.puts[-1][1] == {"voice": "alan"}
+    assert ada.locator(".meet-voice").inner_text() == "Alan"
     office.evaluate("() => window.AIUI_MEET.speech('Hello.', 'Ada')")
     office.wait_for_timeout(200)
-    assert office.speech[-1] == {"text": "Hello.", "voice": "ryan"}
+    assert office.speech[-1] == {"text": "Hello.", "voice": "alan"}
+
+
+# --- final review fixes (2026-12-03) -------------------------------------------
+
+def test_a_mic_that_stops_turns_mic_off_with_a_line(office):
+    _meet(office)
+    assert office.locator("dialog.meet .meet-mic").get_attribute("aria-pressed") == "true"
+    office.evaluate("() => document.dispatchEvent(new CustomEvent('aiui:listening',"
+                    " { detail: { on: false, why: 'not-allowed' } }))")
+    assert office.locator("dialog.meet .meet-mic").get_attribute("aria-pressed") == "false"
+    assert "microphone is blocked" in office.locator("dialog.meet .meet-line").inner_text()
+
+
+def test_pressing_camera_twice_quickly_leaves_no_camera_on(office):
+    office.evaluate("() => { window.__gumDelay = 300; }")
+    _meet(office)
+    cam = office.locator("dialog.meet .meet-camera")
+    cam.click()
+    cam.click()
+    office.wait_for_timeout(700)
+    assert cam.get_attribute("aria-pressed") == "false"
+    assert office.evaluate("() => window.__made") == office.evaluate("() => window.__tracks.length")
+    _end(office)
+    assert office.evaluate("() => window.__made") == office.evaluate("() => window.__tracks.length")
+
+
+def test_readings_are_asked_for_one_at_a_time(office):
+    _meet(office)
+    office.evaluate("""() => { window.__inflight = 0; window.__most = 0; const f = window.fetch;
+      window.fetch = (u, o) => {
+        if (String(u).indexOf('/tasks/agents/speech') !== -1) {
+          window.__inflight++; window.__most = Math.max(window.__most, window.__inflight);
+          return new Promise(res => setTimeout(() => { window.__inflight--;
+            res(new Response(new Blob(['RIFF']), { status: 200 })); }, 200));
+        }
+        return f(u, o);
+      }; }""")
+    office.evaluate("() => Promise.all([window.AIUI_MEET.speech('a', 'Ada'),"
+                    " window.AIUI_MEET.speech('b', 'Mia'), window.AIUI_MEET.speech('c', 'Ada')])")
+    assert office.evaluate("() => window.__most") == 1
+
+
+def test_tapping_a_speaker_resumes_rather_than_starts(office):
+    _meet(office)
+    office.evaluate("() => { window.__starts = 0; window.__resumes = 0;"
+                    " const s = window.aiuiTalk.start, r = window.aiuiTalk.resume;"
+                    " window.aiuiTalk.start = f => { window.__starts++; return s(f); };"
+                    " window.aiuiTalk.resume = f => { window.__resumes++; return r(f); }; }")
+    office.evaluate("() => document.dispatchEvent(new CustomEvent('aiui:speaking',"
+                    " { detail: { who: 'Mia', on: true } }))")
+    office.locator('dialog.meet .meet-tile[data-agent-id="agent-mia-77"]').click()
+    assert office.evaluate("() => [window.__starts, window.__resumes]") == [0, 1]
+
+
+def test_every_automatic_voice_is_one_the_meeting_offers(browser, monkeypatch):
+    pg = _open(browser, monkeypatch, agents=TEN)
+    try:
+        _meet(pg)
+        labels = pg.locator("dialog.meet .meet-tile .meet-voice").all_inner_texts()
+        assert len(labels) == 10
+        assert set(labels) <= {"Amy", "Lessac", "Joe", "Alan", "Alba"}, labels
+    finally:
+        pg.close()
+        pg.srv.shutdown()
