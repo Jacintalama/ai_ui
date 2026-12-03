@@ -67,7 +67,12 @@ simple" direction, applied to the office.
 - A **Meet** button in the office top bar pops the meeting up as a modal
   over the office (a `<dialog>` opened with `showModal`). It closes ONLY on
   **End meeting**: Escape is refused (its `cancel` event prevented) and a
-  click outside does nothing (asked for 2026-12-03):
+  click outside does nothing (asked for 2026-12-03). It NEVER scrolls
+  (also asked): it fills the screen, the tiles shrink to fit it (columns
+  and rows chosen so every tile gets the most room, again on resize and
+  when Chat opens), captions keep a fixed two lines, and only the chat
+  list scrolls inside its own panel. Checked in the mockup at 1280x800,
+  1366x640 and 390x760:
   ```
   ┌──────────────────────── Meeting ────────────────────────┐
   │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐            │
@@ -211,6 +216,8 @@ simple" direction, applied to the office.
 - `/tasks/agents/speech`: voice per agent fixed, text capped, Piper
   called with no shell, a failure is an error status and not a hang, and
   another person's agent is not reachable.
+- Browser: the meeting never scrolls at desktop or phone size with ten
+  agents (its scroll height equals its height), Chat open or shut.
 - Browser: Meet opens as a modal; Escape and a click outside leave it
   open, End meeting closes it; tiles for each agent; Camera calls
   `getUserMedia` only when pressed and End meeting stops every track; a send
