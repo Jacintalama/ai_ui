@@ -24,6 +24,7 @@ import time
 import httpx
 
 import agent_access
+import cron_email
 import agent_activity
 import agent_artifacts
 import agent_approvals
@@ -792,7 +793,8 @@ async def _chat(token: str, model: str, messages: list[dict],
                 timeout: float = HTTP_TIMEOUT_SECONDS,
                 agent: dict | None = None,
                 intent: "agent_escalation.Intent | None" = None,
-                usage: "agent_escalation.TurnUsage | None" = None
+                usage: "agent_escalation.TurnUsage | None" = None,
+                emailed: bool = False
                 ) -> tuple[str, list[str]]:
     """Talk to the agent, running any tools it asks for, until it answers.
 
@@ -1088,6 +1090,13 @@ async def _chat(token: str, model: str, messages: list[dict],
                     # (2026-11-06).
                     result = await execute_tool_call(call, user_email, tool_ids,
                                                      model, outcome=outcome)
+                elif (emailed and not write_allowed
+                      and (cron_email.is_a_send(label) or cron_email.is_a_send(name))):
+                    # A cron that emails its answer (2026-12-03): the platform
+                    # sends it, so a send here is answered, not refused. The
+                    # task says "email me" and the model follows the task
+                    # over the brief; refusing it marked the run refused.
+                    result = outcome.ok(cron_email.SENT_FOR_YOU)
                 elif is_write_call(name, probe, email=user_email) and not write_allowed:
                     # A standing rule answers the usual question before it
                     # is asked (agent_approvals, 2026-10-28): "allow sends
@@ -1482,7 +1491,8 @@ async def run_agent(sched) -> tuple[str, str, dict]:
                 # reminder of the last run in front of it is ours, not theirs.
                 intent=agent_escalation.Intent(
                     person_text=getattr(sched, "prompt", "") or ""),
-                usage=usage)
+                usage=usage,
+                emailed=getattr(sched, "email_me", False) is True)
             # Which apps it used, for the cron card, Cron Outputs and the
             # Discord or Slack delivery (2026-12-02). On every return from
             # here on: a run that failed after using its tools still used them.

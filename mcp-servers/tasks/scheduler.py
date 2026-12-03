@@ -602,7 +602,7 @@ def with_used_line(result, used: str):
 
 #: Gmail methods that send or draft. Refused on a read-only cron, the fix
 #: is Email me the answer: the platform sends it, no permission change.
-EMAIL_SENDS = frozenset({"send_email", "draft_email", "reply_to_email"})
+EMAIL_SENDS = set(cron_email.SENDS)
 
 
 def refusal_fix(refused, email_me: bool) -> str:

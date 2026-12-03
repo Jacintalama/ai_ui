@@ -44,6 +44,24 @@ BRIEF = ("This job's answer is emailed to the person by the platform when you "
          "a draft of it: write the answer itself, as the email's content, "
          "even where the task says to email or send it.")
 
+#: The tools that send or draft an email, by method name, or ending in one
+#: when the tool server names them ("gmail_send_email").
+SENDS = ("send_email", "draft_email", "reply_to_email")
+
+#: What a read-only run that emails its answer is told when it tries one of
+#: SENDS anyway (2026-12-03): the task says "send me an email" and the model
+#: follows the task over BRIEF. Answered, not refused, so the run completes.
+SENT_FOR_YOU = ("Not sent, and nothing is wrong: this job's answer is emailed "
+                "to the person by the platform when you finish. Write the "
+                "answer itself as your final message.")
+
+
+def is_a_send(name) -> bool:
+    """Whether this tool name sends or drafts an email."""
+    n = str(name or "")
+    return any(n == s or n.endswith("_" + s) for s in SENDS)
+
+
 #: Said on the output when the email could not go.
 NOT_CONNECTED = ("I could not email this: Gmail is not connected. Connect "
                  "Gmail on Connections and the next run will be emailed.")
