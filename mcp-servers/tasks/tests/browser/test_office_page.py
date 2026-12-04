@@ -68,9 +68,11 @@ HANDOFFS = []
 STATS = {
     "agent-research-assistant-0001": {
         "runs": 801, "avg_seconds": 30.4, "success_pct": 40,
+        "success_runs": 50,
         "last_started": "2026-09-24T10:02:22+00:00", "cost_usd": 0.055},
     "agent-iris-a103": {
         "runs": 26, "avg_seconds": 5.4, "success_pct": 100,
+        "success_runs": 26,
         "last_started": "2026-09-24T09:00:00+00:00", "cost_usd": 0.04},
 }
 
@@ -297,6 +299,35 @@ def test_an_agent_with_no_runs_shows_no_success_rate(page):
     # in the panel, which is where a count of zero belongs.
     assert "Total runs\n0" in side, side
     assert "0%" not in side
+
+
+#: Busy in September, nothing ended in the last 30 days (2026-12-04): the
+#: service sends no rate and says it is over no runs.
+QUIET_SINCE = {
+    "agent-research-assistant-0001": {
+        "runs": 819, "avg_seconds": 30.4, "success_pct": None,
+        "success_runs": 0, "last_started": "2026-09-24T10:02:22+00:00",
+        "cost_usd": 0.055},
+}
+
+
+@pytest.mark.parametrize("page", [QUIET_SINCE], indirect=True)
+def test_a_room_with_no_recent_runs_shows_no_clean_badge(page):
+    """The badge is over the runs the rate covers, not every run ever. All
+    819 old runs with no rate drew "0% CLEAN", which says the agent fails
+    everything when nothing has run lately."""
+    cards = page.locator(".zone").all_inner_texts()
+    ada = [c for c in cards if "819" in c][0]
+    assert "CLEAN" not in ada, ada
+
+
+def test_the_rate_says_it_is_the_last_30_days(page):
+    """Total runs and Spent are all time; the rate is not, so it says so."""
+    page.locator('.who[data-id="agent-iris-a103"]').click()
+    side = page.locator("#side").inner_text()
+    assert "Clean, last 30 days\n100%" in side, side
+    badge = page.locator(".zone-badge").first
+    assert "last 30 days" in (badge.get_attribute("title") or "")
 
 
 @pytest.mark.parametrize("page", [{}], indirect=True)

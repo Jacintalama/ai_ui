@@ -3,6 +3,7 @@
 The shaping is what the card reads, so it is tested directly rather than
 through a database this environment does not have.
 """
+import contextlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -275,10 +276,10 @@ async def test_the_endpoint_reads_activity_for_the_asking_user(monkeypatch):
 # "never run" case are testable without a database.
 
 
-def _stat(runs=10, completed=8, total_seconds=100.0, last=NOW, cost=0.5):
-    return {"agent_id": "agent-x", "runs": runs, "completed": completed,
-            "total_seconds": total_seconds, "last_started": last,
-            "cost_usd": cost}
+def _stat(runs=10, clean=8, ended=10, total_seconds=100.0, last=NOW, cost=0.5):
+    return {"agent_id": "agent-x", "runs": runs, "clean": clean,
+            "ended": ended, "total_seconds": total_seconds,
+            "last_started": last, "cost_usd": cost}
 
 
 def test_it_counts_runs_and_averages_the_time():
@@ -289,7 +290,7 @@ def test_it_counts_runs_and_averages_the_time():
 
 def test_success_is_a_whole_percent():
     """A card has room for "98%", not for 97.5641%."""
-    out = agent_activity._shape_stats(_stat(runs=801, completed=320))
+    out = agent_activity._shape_stats(_stat(runs=801, clean=320, ended=801))
     assert out["success_pct"] == 40
 
 
@@ -297,11 +298,110 @@ def test_an_agent_that_has_never_run_shows_zeroes_not_a_crash():
     """Every new agent is this until someone talks to it, and a division by
     zero on the busiest page is not an acceptable way to say "no runs yet"."""
     out = agent_activity._shape_stats(
-        _stat(runs=0, completed=0, total_seconds=0.0, last=None, cost=0.0))
+        _stat(runs=0, clean=0, ended=0, total_seconds=0.0, last=None, cost=0.0))
     assert out["runs"] == 0
     assert out["avg_seconds"] == 0.0
     assert out["success_pct"] is None
+    assert out["success_runs"] == 0
     assert out["last_started"] is None
+
+
+# "Finished cleanly" over the last 30 days, of the runs that ended
+# (2026-12-04). All time, the office drew Mia at 36% and Ada at 44%: their
+# September (773 and 819 runs, nearly all failed in the database outage)
+# outweighed every month since, when both finished 94 to 100% of their
+# runs. And a run that stopped to ask its owner counted as a failure.
+
+
+def test_success_is_over_the_runs_that_ended_not_every_run():
+    """820 runs all time, 50 of them ended in the window and 45 cleanly:
+    90%, and the card is told it is a rate over 50 runs."""
+    out = agent_activity._shape_stats(_stat(runs=820, clean=45, ended=50))
+    assert out["success_pct"] == 90
+    assert out["success_runs"] == 50
+    assert out["runs"] == 820
+
+
+def test_an_agent_with_no_run_ended_in_the_window_has_no_rate():
+    """Busy in September, quiet since: no rate, rather than 0%."""
+    out = agent_activity._shape_stats(_stat(runs=819, clean=0, ended=0))
+    assert out["success_pct"] is None
+    assert out["success_runs"] == 0
+
+
+def _by_status(agent, status, runs, recent, seconds=10.0, last=NOW, cost=0.0):
+    return {"agent_id": agent, "status": status, "runs": runs,
+            "recent": recent, "total_seconds": seconds,
+            "last_started": last, "cost_usd": cost}
+
+
+def test_waiting_and_running_are_not_counted_either_way():
+    """A run waiting on its owner asked a question, which is the agent doing
+    its job; a running one has not ended. Neither says how a run went."""
+    out = agent_activity._fold_stats([
+        _by_status("a", "completed", 9, 9),
+        _by_status("a", "waiting", 5, 5),
+        _by_status("a", "running", 1, 1, seconds=None),
+    ])["a"]
+    assert (out["clean"], out["ended"]) == (9, 9)
+    assert out["runs"] == 15
+
+
+def test_failed_and_refused_count_against():
+    """Refused: the agent was refused a tool and did not do its job
+    (agent_runner.status_for_notes). Not clean, like failed."""
+    out = agent_activity._fold_stats([
+        _by_status("a", "completed", 6, 6),
+        _by_status("a", "failed", 2, 2),
+        _by_status("a", "refused", 2, 2),
+    ])["a"]
+    assert (out["clean"], out["ended"]) == (6, 10)
+
+
+def test_a_status_it_does_not_know_counts_against():
+    """Something new that ended is not assumed to have gone well."""
+    out = agent_activity._fold_stats([
+        _by_status("a", "completed", 3, 3),
+        _by_status("a", "cancelled", 1, 1),
+    ])["a"]
+    assert (out["clean"], out["ended"]) == (3, 4)
+
+
+def test_old_runs_count_in_the_totals_but_not_in_the_rate():
+    """September's 773 failed runs are still runs and still cost what they
+    cost; they are just not how the agent is doing now."""
+    out = agent_activity._fold_stats([
+        _by_status("a", "failed", 773, 0, cost=0.25),
+        _by_status("a", "completed", 50, 47, cost=0.5),
+    ])["a"]
+    assert out["runs"] == 823
+    assert out["cost_usd"] == 0.75
+    assert (out["clean"], out["ended"]) == (47, 47)
+
+
+def test_the_totals_add_up_across_statuses():
+    early = NOW - timedelta(days=60)
+    out = agent_activity._fold_stats([
+        _by_status("a", "completed", 2, 2, seconds=20.0, last=NOW),
+        _by_status("a", "failed", 1, 0, seconds=5.0, last=early),
+        _by_status("a", "running", 1, 1, seconds=None, last=NOW),
+        _by_status("b", "completed", 1, 1, seconds=3.0, last=early),
+    ])
+    assert set(out) == {"a", "b"}
+    assert out["a"]["total_seconds"] == 25.0
+    assert out["a"]["last_started"] == NOW
+    assert out["b"]["last_started"] == early
+
+
+def test_an_agent_whose_only_run_is_in_flight_has_no_seconds_yet():
+    out = agent_activity._fold_stats([
+        _by_status("a", "running", 1, 1, seconds=None)])["a"]
+    assert out["total_seconds"] is None
+    assert agent_activity._shape_stats(out)["avg_seconds"] == 0.0
+
+
+def test_the_window_is_thirty_days():
+    assert agent_activity.RATE_DAYS == 30
 
 
 def test_a_run_still_in_flight_does_not_break_the_average():
@@ -316,3 +416,46 @@ def test_cost_is_carried_as_given():
     """The paid tier is real money and the card should not round it away:
     Rex has spent $1.148 against Kai's nothing."""
     assert agent_activity._shape_stats(_stat(cost=1.148))["cost_usd"] == 1.148
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+async def test_stats_for_reads_the_window_and_folds_by_agent(monkeypatch):
+    """The wiring: one query grouped by agent AND status, the window sent as
+    a parameter, and the answer folded and shaped per agent."""
+    seen = {}
+
+    class _Session:
+        async def execute(self, stmt, params):
+            seen["sql"] = str(stmt)
+            seen["params"] = params
+            return _Rows([
+                _by_status("agent-ada", "completed", 40, 18),
+                _by_status("agent-ada", "failed", 819, 2),
+                _by_status("agent-ada", "waiting", 6, 6),
+            ])
+
+    @contextlib.asynccontextmanager
+    async def _session():
+        yield _Session()
+
+    monkeypatch.setattr(agent_activity, "session", _session)
+    before = datetime.now(timezone.utc)
+    out = await agent_activity.stats_for("me@example.test")
+
+    assert "GROUP BY agent_id, status" in seen["sql"]
+    assert seen["params"]["email"] == "me@example.test"
+    since = seen["params"]["since"]
+    assert before - timedelta(days=30, seconds=5) <= since <= before - timedelta(days=30) + timedelta(seconds=5)
+    ada = out["agent-ada"]
+    assert ada["runs"] == 865
+    assert (ada["success_pct"], ada["success_runs"]) == (90, 20)

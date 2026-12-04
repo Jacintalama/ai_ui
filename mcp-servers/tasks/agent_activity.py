@@ -722,20 +722,67 @@ def _shape_stats(row) -> dict:
     """
     runs = int(row["runs"] or 0)
     seconds = float(row["total_seconds"] or 0.0)
-    completed = int(row["completed"] or 0)
+    clean = int(row["clean"] or 0)
+    ended = int(row["ended"] or 0)
     return {
         "runs": runs,
         # Over the runs that finished. Zero reads as "nothing to average yet",
         # which is true both for a new agent and for one still working.
         "avg_seconds": round(seconds / runs, 1) if runs and seconds else 0.0,
-        # None, not 0: an agent that has never run has no success rate, and
-        # drawing 0% against a new agent says something untrue about it.
-        "success_pct": round(100.0 * completed / runs) if runs else None,
+        # Of the runs that ended in the last RATE_DAYS (2026-12-04). None, not
+        # 0: an agent with nothing ended in that time has no rate, and drawing
+        # 0% against it says something untrue about it.
+        "success_pct": round(100.0 * clean / ended) if ended else None,
+        # How many runs that rate is over, so the office weights a room by
+        # these and not by every run there has ever been.
+        "success_runs": ended,
         "last_started": row["last_started"],
         # Real money on the paid tier, carried as given: Rex has spent $1.148
         # where Kai has spent nothing, and rounding hides exactly that.
         "cost_usd": float(row["cost_usd"] or 0.0),
     }
+
+
+#: How far back "finished cleanly" looks (2026-12-04). All time, the office
+#: drew Mia at 36% and Ada at 44%: September's 773 and 819 runs, nearly all
+#: failed in the database outage, outweighed every month since, when both
+#: finished 94 to 100% of their runs. Totals, time and cost stay all time.
+RATE_DAYS = 30
+#: Runs that have not ended say nothing about how a run went. "waiting" is a
+#: run that stopped to ask its owner, which is the agent doing its job.
+NOT_ENDED = frozenset({"waiting", "running"})
+#: The one status that is clean. "failed", "refused" (the agent was refused a
+#: tool and did not do its job) and anything new that ended count against.
+CLEAN = "completed"
+
+
+def _fold_stats(rows) -> dict[str, dict]:
+    """Rows per (agent, status) into one row per agent, as _shape_stats reads.
+
+    Each row carries every run of that status ("runs") and those started
+    inside the window ("recent"). The totals add up every status; the rate
+    counts only recent runs that ended. Which status is which is decided
+    here, in Python, so it is tested without a database.
+    """
+    out: dict[str, dict] = {}
+    for r in rows:
+        a = out.setdefault(r["agent_id"], {
+            "runs": 0, "total_seconds": None, "last_started": None,
+            "cost_usd": 0.0, "clean": 0, "ended": 0})
+        a["runs"] += int(r["runs"] or 0)
+        if r["total_seconds"] is not None:
+            a["total_seconds"] = (a["total_seconds"] or 0.0) + float(r["total_seconds"])
+        last = r["last_started"]
+        if last is not None and (a["last_started"] is None or last > a["last_started"]):
+            a["last_started"] = last
+        a["cost_usd"] += float(r["cost_usd"] or 0.0)
+        if r["status"] in NOT_ENDED:
+            continue
+        recent = int(r["recent"] or 0)
+        a["ended"] += recent
+        if r["status"] == CLEAN:
+            a["clean"] += recent
+    return out
 
 
 async def stats_for(user_email: str) -> dict:
@@ -748,21 +795,22 @@ async def stats_for(user_email: str) -> dict:
     """
     if not user_email:
         return {}
+    since = datetime.now(timezone.utc) - timedelta(days=RATE_DAYS)
     try:
         async with session() as s:
             rows = (await s.execute(
                 sql_text(
-                    "SELECT agent_id, COUNT(*) AS runs, "
-                    "  COUNT(*) FILTER (WHERE status = 'completed') AS completed, "
+                    "SELECT agent_id, status, COUNT(*) AS runs, "
+                    "  COUNT(*) FILTER (WHERE started_at >= :since) AS recent, "
                     "  SUM(EXTRACT(EPOCH FROM finished_at - started_at)) "
                     "    AS total_seconds, "
                     "  MAX(started_at) AS last_started, "
                     "  SUM(COALESCE(cost_usd, 0)) AS cost_usd "
                     "FROM tasks.agent_run "
                     "WHERE user_email = :email "
-                    "GROUP BY agent_id"),
-                {"email": user_email})).mappings().all()
+                    "GROUP BY agent_id, status"),
+                {"email": user_email, "since": since})).mappings().all()
     except Exception:                                       # noqa: BLE001
         logger.warning("could not read agent stats", exc_info=True)
         return {}
-    return {r["agent_id"]: _shape_stats(r) for r in rows}
+    return {agent: _shape_stats(row) for agent, row in _fold_stats(rows).items()}
