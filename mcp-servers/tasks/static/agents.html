@@ -1017,9 +1017,13 @@
          only thing that asks first. -->
     <button class="btn" type="button" id="ap-clear">Clear</button>
   </div>
-  <div class="ap-thread" id="agent-thread"
-       hx-get="/tasks/agents/chat/thread" hx-trigger="load"
-       hx-swap="innerHTML">
+  <!-- Filled only by load() in the script below, for the room and for a
+       private conversation alike (2026-12-04). It used to load the room by
+       itself as well (hx-trigger="load"), which raced the restore of a
+       private conversation: after a reload the room's answer landed last,
+       so Kai's header sat over the team conversation while the box still
+       sent to Kai. -->
+  <div class="ap-thread" id="agent-thread" hx-swap="innerHTML">
     <div class="aempty">Ask anything. Every agent hears it, and the ones
       with something to say answer. Name one and only they reply.</div>
   </div>
@@ -4706,6 +4710,12 @@
     function load() {
       // Whatever was said in that conversation before, which for a private
       // one is a different saved row rather than a filtered view of the room.
+      //
+      // The only thing that fills the box from a URL. htmx.ajax with a
+      // selector sends from document.body, and htmx holds a second request
+      // from the same element until the first is done, so two loads (a fast
+      // switch, or the live feed's team redraw below) land in the order they
+      // were asked for and the last one asked for is what stays.
       var url = "/tasks/agents/chat/thread";
       if (current.id) url += "?agent=" + encodeURIComponent(current.id);
       if (window.htmx) htmx.ajax("GET", url, "#agent-thread");
@@ -4769,7 +4779,8 @@
       if (kept && kept.id) current = { id: kept.id, name: kept.name || kept.id };
     } catch (e) { current = { id: "", name: "" }; }
     paint();
-    if (current.id) load();
+    // The room too: the box no longer loads anything by itself.
+    load();
   })();
 
   // The details panel opens and closes from "Details" in the conversation
