@@ -318,3 +318,43 @@ def test_an_answer_whose_reading_fails_is_typed_as_before(office):
     got = office.evaluate(ROW)
     assert got["hidden"] is False and got["waiting"] == 0 and got["reading"] is False, got
     assert office.errors == [], office.errors
+
+
+# --- leftovers from the review (2026-12-04) --------------------------------------
+# Every reading is a blob URL that holds its audio until it is given back.
+# One that was stopped, skipped, or never played was never given back, so a
+# long meeting kept every answer's audio in memory.
+
+REVOKED = """() => { window.__revoked = [];
+  const real = URL.revokeObjectURL.bind(URL);
+  URL.revokeObjectURL = (u) => { window.__revoked.push(u); try { real(u); } catch (e) {} }; }"""
+
+
+def test_a_reading_stopped_before_its_voice_arrives_gives_its_audio_back(office):
+    _into_meeting(office)
+    office.evaluate(PACED)
+    office.evaluate(REVOKED)
+    _type(office, "what is the plan")
+    talk._answer(office, "Ada", LONG)
+    office.wait_for_function("() => window.__meetSpoken.length === 1")
+    office.evaluate("() => window.aiuiTalk.stopReading()")
+    office.evaluate("() => window.__release()")
+    office.wait_for_function("() => window.__revoked.includes('blob:slow')")
+    assert office.evaluate("() => window.__played") == []
+    assert office.errors == [], office.errors
+
+
+def test_stopping_gives_back_the_playing_reading_and_the_ones_queued(office):
+    _into_meeting(office)
+    office.evaluate("() => { window.__hold = true; }")
+    office.evaluate(REVOKED)
+    _type(office, "everyone answer: are we ready")
+    talk._answer(office, "Ada", "Yes.")
+    talk._answer(office, "Mia", "Inbox is clear.")
+    office.wait_for_function("() => window.__meetSpoken.length === 2 && window.__played.length === 1")
+    office.wait_for_timeout(200)
+    office.evaluate("() => window.aiuiTalk.stopReading()")
+    office.wait_for_function("() => window.__revoked.includes('blob:meet-2')")
+    assert "blob:meet-1" in office.evaluate("() => window.__revoked")
+    assert office.evaluate("() => window.__played") == ["blob:meet-1"]
+    assert office.errors == [], office.errors

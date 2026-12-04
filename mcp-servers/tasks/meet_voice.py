@@ -117,6 +117,16 @@ def _piper_args(model: str, out: str) -> list[str]:
     return ["-m", model, "-f", out]
 
 
+async def _stop(proc: asyncio.subprocess.Process) -> None:
+    """Kill Piper if it is still running, and reap it."""
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    await proc.wait()
+
+
 async def _run_piper(model: str, text: str) -> bytes:
     """WAV bytes of `text` in `model`'s voice. A seam: tests replace it."""
     fd, out = tempfile.mkstemp(prefix="meet-", suffix=".wav")
@@ -134,9 +144,13 @@ async def _run_piper(model: str, text: str) -> bytes:
             await asyncio.wait_for(proc.communicate(text.encode("utf-8")),
                                    TIMEOUT_SEC)
         except asyncio.TimeoutError as exc:
-            proc.kill()
-            await proc.wait()
+            await _stop(proc)
             raise SpeechFailed("piper took too long") from exc
+        except asyncio.CancelledError:
+            # The page gave up (End meeting, its own wait): nobody will hear
+            # this, so Piper must not go on holding the slot and its memory.
+            await _stop(proc)
+            raise
         if proc.returncode != 0:
             raise SpeechFailed("piper exited %s" % proc.returncode)
         with open(out, "rb") as f:

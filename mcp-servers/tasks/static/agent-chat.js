@@ -638,12 +638,27 @@
     (root || document).querySelectorAll("form.ap-composer").forEach(addMic);
   }
 
+  //: A reading's audio is a blob URL that holds it until it is given back:
+  //: one stopped, skipped or never played is given back too, or a long
+  //: meeting kept every answer's audio (review of PR #322).
+  function forget(url) {
+    try { if (url) URL.revokeObjectURL(url); } catch (e) { /* fine */ }
+  }
+  function forgetLater(item) {
+    if (item && item.audio && typeof item.audio.then === "function") {
+      item.audio.then(forget, function () { /* nothing was made */ });
+    }
+  }
+
   function stopReading() {
     // What will not be read now is shown whole.
-    SAYING.forEach(function (s) { cueEnd(s.cue); });
+    SAYING.forEach(function (s) { cueEnd(s.cue); forgetLater(s); });
     SAYING = [];
     if (PLAYING) {
       try { PLAYING.pause(); } catch (e) { /* gone */ }
+      // A player, not the stand-in for one still on its way (which gives
+      // its own back when it lands, playNext).
+      if (typeof PLAYING.src === "string") forget(PLAYING.src);
       PLAYING = null;
     }
     if (CUE_NOW) { cueEnd(CUE_NOW); CUE_NOW = null; }
@@ -955,7 +970,7 @@
     PLAYING = { pause: function () { next.cancelled = true; cueEnd(next.cue); } };
     showMics();
     next.audio.then(function (url) {
-      if (next.cancelled) return;
+      if (next.cancelled) { forget(url); return; }
       var a = new Audio(url);
       PLAYING = a;
       CUE_NOW = next.cue;
