@@ -184,3 +184,45 @@ def test_a_camera_named_file_outside_the_camera_flag_is_an_ordinary_picture(meet
          files={"files": (agent_attach.CAMERA_NAME, JPG, "image/jpeg")})
     said = _session(meet).messages[-1]
     assert agent_attach.CAMERA_SEEN not in said["content"]
+
+
+# --- leftovers from the review (2026-12-04) --------------------------------------
+
+STILL = {"files": (agent_attach.CAMERA_NAME, JPG, "image/jpeg")}
+
+
+def test_a_yes_with_a_camera_still_answers_the_waiting_agent(meet, monkeypatch):
+    """With the camera on, every message carries a still. A spoken "yes"
+    to an agent waiting on it must still be a yes: the still's block says
+    "file", and routed on the whole text it went to the room instead."""
+    answered = []
+
+    async def apply(email, s, ask_id, yes, agents):
+        answered.append((ask_id, yes))
+        return "<div>done</div>"
+
+    monkeypatch.setattr(meet.mod, "_apply_pending_answer", apply)
+    s = _session(meet)
+    s.pending["agent-k"] = {"calls": [{"function": {"name": "create_event"}}]}
+    _say(meet, "yes", meet="1", camera="1", files=STILL)
+    _answer(meet)
+    assert answered == [("agent-k", True)]
+    assert meet.heard == [], "nobody took a turn on it"
+
+
+def test_a_queued_meeting_send_with_a_still_is_seen_and_never_described(meet):
+    _say(meet, "first", meet="1")
+    _say(meet, "and how do I look", meet="1", camera="1",
+         thumbs='{"%s": "%s"}' % (agent_attach.CAMERA_NAME, THUMB), files=STILL)
+    s = _session(meet)
+    assert len(s.queued) == 1
+    tid = s.queued_turn_ids[0]
+    assert agent_attach.CAMERA_SEEN in s.queued[0]
+    assert agent_attach.PENDING not in s.queued[0]
+    assert all("thumb" not in a for a in s.queued_attached.get(tid, []))
+    assert s.pictures.get(tid), "the round that answers it still sees it"
+    _answer(meet)
+    said = [m for m in s.messages if m.get("turn_id") == tid and m.get("role") == "user"]
+    assert said and said[0]["meet"] is True and said[0]["words"] == "and how do I look"
+    asyncio.run(asyncio.sleep(0.05))
+    assert meet.asked["described"] == 0

@@ -256,6 +256,9 @@ function following(on) {
     follow = setInterval(followVoice, 150);
   } else {
     captions.setAttribute("aria-live", "polite");
+    // Written again, whole, now that it is announced: the words followed
+    // while the region was off were never read out.
+    shownCaption = null;
     caption();
   }
 }
@@ -275,7 +278,14 @@ function followVoice() {
 
 //: The caption box: the speaker's name, then the words, the newest line at
 //: the bottom (meet.css: older lines leave at the top, nothing scrolls).
+//: Written only when the words change: it is a live region, and the thread
+//: changes all the time during a round (working lines, times), each change
+//: rewriting the same words for a screen reader to read again.
+var shownCaption = null;
 function showCaption(who, text) {
+  var key = (who === null ? "\u0000" : who) + "\u0001" + text;
+  if (key === shownCaption) return;
+  shownCaption = key;
   captions.textContent = "";
   var said = document.createElement("span");
   said.className = "meet-said";
@@ -456,6 +466,15 @@ function setCamera(on) {
       // Turned off, or the meeting ended, while the browser was asking.
       if (!camWanted || !dlg.open || cam) { stopStream(stream); return; }
       cam = stream;
+      // Unplugged, or permission taken away: the track ends, and the last
+      // frame would otherwise stay on screen and go with every message.
+      stream.getVideoTracks().forEach(function (t) {
+        t.addEventListener("ended", function () {
+          if (cam !== stream) return;
+          setCamera(false);
+          say("The camera stopped. Plug it in or allow it for this site, then press Camera.");
+        });
+      });
       if (video) {
         video.srcObject = stream;
         video.hidden = false;
@@ -528,6 +547,34 @@ function setChat(open) {
   fit();
 }
 
+//: An agent that stops to ask (an approval, `.am.agent.awaiting`) is
+//: answered with the Yes and No in Chat, which a voice meeting starts with
+//: closed: Chat opens once per question, and says who is asking. Closed
+//: again by the person, the same question leaves it closed.
+var shownAsks = {}, askLine = "";
+function showAsks() {
+  var th = win && win.querySelector(".ap-thread");
+  if (!th) return;
+  var rows = th.querySelectorAll(".am.agent.awaiting[id]");
+  // Answered: the line goes, unless something else has said a line since.
+  if (!rows.length && askLine) {
+    if (line.textContent === askLine) say("");
+    askLine = "";
+    return;
+  }
+  var fresh = Array.prototype.filter.call(rows, function (row) { return !shownAsks[row.id]; });
+  if (!fresh.length) return;
+  fresh.forEach(function (row) { shownAsks[row.id] = 1; });
+  var who = fresh[fresh.length - 1].getAttribute("data-agent") || "An agent";
+  if (chatBox.hidden) setChat(true);
+  askLine = who + " is asking before acting. Answer Yes or No in Chat.";
+  say(askLine);
+}
+function watched() {
+  caption();
+  showAsks();
+}
+
 function field(name, value) {
   var el = form.querySelector('input[name="' + name + '"]');
   if (value === null) { if (el) el.remove(); return; }
@@ -556,6 +603,7 @@ function open() {
   field("camera", "");
   speakingWho = null;
   say("");
+  shownCaption = null;
   captions.textContent = "Say something, or name an agent. Ada hosts.";
   var h = host();
   if (h && h.name && h.name.toLowerCase() !== "ada") captions.textContent = "Say something, or name an agent. " + h.name + " hosts.";
@@ -565,9 +613,12 @@ function open() {
   dlg.querySelector(".meet-mic").hidden = !(window.aiuiTalk && window.aiuiTalk.canListen);
   setMic(true);
   setCamera(false);
+  shownAsks = {};
+  askLine = "";
+  showAsks();
   var th = win.querySelector(".ap-thread");
   if (th && window.MutationObserver) {
-    watcher = new MutationObserver(caption);
+    watcher = new MutationObserver(watched);
     watcher.observe(th, { childList: true, subtree: true, characterData: true,
                           attributes: true, attributeFilter: ["data-reading"] });
   }
