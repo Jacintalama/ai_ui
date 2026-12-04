@@ -1425,13 +1425,26 @@
                        : "Every hour at " + m + (m === 1 ? " minute past" : " minutes past");
       }
 
-      // Daily-at-a-time patterns require a concrete minute + hour.
-      if (!isNum(min) || !isNum(hr)) return null;
-      const time = fmtTime(hr, min);
-      if (!time) return null;
+      // Daily-at-a-time patterns need a concrete minute and one hour, or a
+      // list of hours at that minute: "0 9,15 * * 1-5" is "Every weekday at
+      // 9:00 AM and 3:00 PM" (2026-12-04, a live card read the raw text).
+      // A list is a set to cron, so the times are sorted and said once.
+      if (!isNum(min)) return null;
+      const hours = hr.split(",");
+      if (!hours.every(isNum)) return null;
+      const times = [...new Set(hours.map((h) => parseInt(h, 10)))]
+        .sort((a, b) => a - b)
+        .map((h) => fmtTime(h, min));
+      if (times.some((t) => !t)) return null;
       const days = dayClause(dom, mon, dow);
       if (days === null) return null;
-      return days + " at " + time;
+      return days + " at " + sayList(times);
+    }
+
+    // "a", "a and b", "a, b and c".
+    function sayList(items) {
+      if (items.length < 2) return items.join("");
+      return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
     }
 
     // Human text for display, falling back to the raw expression when unparsed.
