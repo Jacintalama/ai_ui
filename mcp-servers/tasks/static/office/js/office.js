@@ -1144,22 +1144,29 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
   //: right, and the totals along the bottom edge. CLEAN is this room's runs
   //: weighted by their own success rate, not an average of percentages, so
   //: a room with eight hundred runs is not outvoted by one with three.
+  //: Weighted by the runs each rate is over (success_runs: those that ended
+  //: in the last 30 days, 2026-12-04), not every run ever, which drew
+  //: "0% CLEAN" over an agent with old runs and nothing lately.
   function roomNumbers(residents) {
-    var runs = 0, done = 0, spent = 0, working = 0;
+    var runs = 0, judged = 0, done = 0, spent = 0, working = 0;
     residents.forEach(function (m) {
       var st = S.STATS[m.id] || {};
       runs += st.runs || 0;
-      if (st.runs && st.success_pct != null) done += st.runs * st.success_pct / 100;
+      if (st.success_runs && st.success_pct != null) {
+        judged += st.success_runs;
+        done += st.success_runs * st.success_pct / 100;
+      }
       spent += st.cost_usd || 0;
       if (stateOf(m.id).key === "working") working++;
     });
     return { runs: runs, spent: spent, working: working,
-             pct: runs ? Math.round(100 * done / runs) : null };
+             pct: judged ? Math.round(100 * done / judged) : null };
   }
 
   function headHtml(z, n) {
     return '<span class="zone-name"><i class="zone-dot"></i>' + esc(z.label) + '</span>' +
-      (n.pct == null ? "" : '<span class="zone-badge">' + n.pct + '% CLEAN</span>');
+      (n.pct == null ? "" : '<span class="zone-badge" title="Runs that finished cleanly ' +
+        'in the last 30 days">' + n.pct + '% CLEAN</span>');
   }
   function footHtml(n) {
     return '<span>RUNS: ' + n.runs + '</span>' +
@@ -1486,7 +1493,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
       '<div class="stats">' +
         '<div class="stat"><div class="k">Total runs</div><div class="v">' + (s.runs != null ? s.runs : 0) + '</div></div>' +
         '<div class="stat"><div class="k">Average run</div><div class="v">' + avg + '</div></div>' +
-        '<div class="stat"><div class="k">Finished cleanly</div><div class="v">' + success + '</div></div>' +
+        '<div class="stat"><div class="k">Clean, last 30 days</div><div class="v">' + success + '</div></div>' +
         '<div class="stat"><div class="k">Spent</div><div class="v">' + cost + '</div></div>' +
       '</div>' +
       '<p class="section-title" style="margin-top:18px">Colour</p>' +
