@@ -2237,7 +2237,7 @@ async def _with_connect_links(email: str, turn: dict) -> dict:
 
 async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
                            picked: list[str] | None = None,
-                           triage: dict | None = None) -> dict | None:
+                           triage: dict | None = None, *, draft_only=False) -> dict | None:
     """The main chat's assistant answering a message nobody took, with the
     tools Jev picked for it, or None to leave it to the caller's own model.
     Never raises.
@@ -2257,6 +2257,15 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
     try:
         if picked is None:
             picked = await _tool_pick(body, text)
+        # The two Jev picks are independent. A request to make an agent
+        # can select the AI Agents page without selecting its builder.
+        making_agent = (agent_made.creation_request(text)
+                        and _assistant_on() and agent_llm.can_run(main_assistant.agent()))
+        if making_agent and "agent_builder" not in (picked or []):
+            if "agent_builder" not in await _every_tool_for(body.user_email):
+                return _reply([{"agent": None, "answer": agent_made.UNAVAILABLE}])
+            picked = [*(picked or []), "agent_builder"]
+            await _write_tools_pin(_tools_pin_key(body.chat_id, body.user_email), picked)
         # The Save as your skill button (2026-11-26) sends skill_offer.ASK,
         # and write_skill is in the skills tool. Jev's pick on that sentence
         # is not reliable, and with nothing picked the chat's pin (n8n or
@@ -2283,7 +2292,7 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
         # that runs anyway (tools in play) and only when no skill was picked
         # for this message, which then wins.
         chat_id = getattr(body, "chat_id", "") or ""
-        if picked and chat_id and not (plan and plan.get("skills")):
+        if picked and chat_id and not draft_only and not (plan and plan.get("skills")):
             carried = app_triage.carried_skill(
                 await _read_skill_pin(_skill_pin_key(chat_id,
                                                      body.user_email)),
@@ -2356,11 +2365,20 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
         for block in (app_triage.brief(plan), facts, connected):
             if block:
                 graph = (str(graph or "") + "\n\n" + block).strip()
+        if draft_only or (making_agent and "agent_builder" in picked):
+            graph = (str(graph or "") + "\nFor this agent creation request, use create_agent to preview "
+                     "the draft from this conversation, with its exact instructions, role, "
+                     "access and skills. The chat displays the preview and handles approval.")
         turn = await _turn_for(
             body.user_email, assistant, body.messages, names, roster=agents,
             graph=graph, tool_ids=picked)
         pending = (isinstance(turn.get("pending"), dict)
                    and bool(turn["pending"].get("calls")))
+        if not pending and (draft_only or making_agent):
+            said = str(turn.get("answer") or "").strip()
+            if agent_made.claims_creating(said) or (draft_only and (
+                    not said.endswith("?") or agent_made.offered_draft(said, text))):
+                return _reply([{"agent": None, "answer": agent_made.NO_DRAFT}])
         if not pending and _assistant_failed(str(turn.get("answer") or "")):
             return None
         if not pending and "skills" in picked:
@@ -2535,8 +2553,18 @@ async def _chat_inner(body: ChatIn, x_internal_secret: str) -> dict:
     """
     if not getattr(body, "route_only", False):
         return await _chat_turns(body, x_internal_secret)
-    with skill_offer.collecting() as made, agent_made.collecting() as agents:
+    with (skill_offer.collecting() as made, agent_made.collecting() as agents,
+          agent_made.collecting_drafts() as drafts):
         out = await _chat_turns(body, x_internal_secret)
+    if drafts and not any(_held(t) for t in out.get("turns") or []):
+        # Revisions of the same agent replace its earlier draft. This also
+        # covers a preview produced while another approved action resumes.
+        latest = {d["arguments"]["name"].strip().lower(): d for d in drafts}
+        out = await _hold_agent_drafts(body, list(latest.values()))
+    if out.pop("_agent_preview", False):
+        # This is the service's exact approval question. Its instructions
+        # can themselves mention something created or contain a skill link.
+        return out
     return _with_skill_offer(_with_true_agent_claims(out, agents), made)
 
 
@@ -2611,6 +2639,38 @@ async def _chat_turns(body: ChatIn, x_internal_secret: str) -> dict:
     held = await _read_pending(key)
     text = agent_routing.last_user_text(body.messages)
     answer = agent_routing.answers_yes_or_no(text)
+    previous = (body.messages[-2] if len(body.messages) >= 2
+                and body.messages[-1].get("role") == "user" else {})
+    previous_text = (agent_routing.last_user_text([dict(previous, role="user")])
+                     if previous.get("role") == "assistant" else "")
+    if held and held.get("agent_drafts"):
+        if answer is None and agent_made.explicitly_confirms(text, held["agent_drafts"]):
+            answer = True
+        if answer is not None and previous_text.strip() == held.get("question"):
+            await _clear_pending(key)
+            if answer is False:
+                names = ", ".join(d["arguments"]["name"] for d in held["agent_drafts"])
+                return _reply([{"agent": None, "answer": "Cancelled creation of " + names + "."}])
+            return await _confirm_agent_drafts(body, held["agent_drafts"])
+        if answer is not None:
+            return _reply([{"agent": None, "answer":
+                "This reply does not match the pending agent preview. Ask to preview the draft again."}])
+        await _clear_pending(key)
+        held = None
+    if answer is not None and previous_text.startswith(agent_made.PREVIEW_START):
+        return _reply([{"agent": None, "answer":
+            "That draft is no longer awaiting confirmation in this chat. Ask to preview it again."}])
+    if answer is not None and agent_made.offered_draft(previous_text, recent_exchange(body.messages)):
+        if held:
+            return _reply([{"agent": None, "answer":
+                "A different approval is pending in this chat. Ask to preview the agent again."}])
+        if not answer:
+            return _reply([{"agent": None, "answer": "Cancelled the agent draft."}])
+        if _assistant_on() and "agent_builder" in await _every_tool_for(body.user_email):
+            preview = await _assistant_reply(body, text, [], picked=["agent_builder"], draft_only=True)
+            if preview is not None:
+                return preview
+        return _reply([{"agent": None, "answer": agent_made.NO_DRAFT}])
     if held is not None:
         await _clear_pending(key)
         same_person = (str(held.get("user_email") or "").lower()
@@ -2662,6 +2722,42 @@ async def _chat_turns(body: ChatIn, x_internal_secret: str) -> dict:
             await _write_pending(key, pending)
             break
     return out
+
+
+async def _hold_agent_drafts(body: ChatIn, drafts: list) -> dict:
+    question = "\n\n".join(d["preview"] for d in drafts)
+    if len(drafts) > 1:
+        question += "\n\nCreate all of these agents?"
+    key = _pending_key(_pin_key(body.chat_id, body.user_email))
+    await _write_pending(key, {"agent_drafts": drafts, "question": question})
+    return dict(_reply([{"agent": None, "answer": question}]), _agent_preview=True)
+
+
+async def _confirm_agent_drafts(body: ChatIn, drafts: list) -> dict:
+    if "agent_builder" not in await _every_tool_for(body.user_email):
+        return _reply([{"agent": None, "answer": agent_made.UNAVAILABLE}])
+    replies, revised = [], []
+    for draft in drafts:
+        args = draft["arguments"]
+        # The user approved these exact arguments. No model participates
+        # in this call, and the native tool gets only the user's identity.
+        result = await execute_tool_call(
+            {"function": {"name": "create_agent", "arguments": args}},
+            body.user_email, ["agent_builder"])
+        changed = agent_made.draft_from_result(args, result)
+        if changed:
+            revised.append(changed)
+        else:
+            replies.append(result)
+    if revised:
+        # A changed skill catalogue can produce a fresh service preview.
+        # Ask for that version before saving anything it describes.
+        if replies:
+            revised[0] = dict(revised[0], preview="\n\n".join(replies + [revised[0]["preview"]]))
+        return await _hold_agent_drafts(body, revised)
+    if any(result.startswith("Made ") for result in replies):
+        replies.append("[Open AI Agents](#aiui-open:ai-agents)")
+    return _reply([{"agent": None, "answer": "\n\n".join(replies)}])
 
 
 #: Said when a yes or no arrives for a question answered elsewhere already.

@@ -259,6 +259,12 @@ else
   done
 fi
 
+# Open WebUI reads this value from PostgreSQL on each /api/config request.
+if grep -Fxq 'scripts/backfill_openwebui_chat_default.sql' <<< "${CHANGED}"; then
+  echo "  filling the unset Open WebUI chat default"
+  ${SSH} "cd ${ORCH_PATH} && docker compose -f docker-compose.unified.yml exec -T postgres psql -X -v ON_ERROR_STOP=1 -U openwebui -d openwebui < scripts/backfill_openwebui_chat_default.sql"
+fi
+
 echo "==> [6/6] post-deploy smoke"
 
 SMOKE_FAIL=0

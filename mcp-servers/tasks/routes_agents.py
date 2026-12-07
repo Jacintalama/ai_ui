@@ -1564,7 +1564,7 @@ async def make_agent(body: MakeAgentIn, user: CurrentUser = Depends(current_user
         status, result = await _create_model(
             token, _make_agent_body(agent_id, name, role, instructions, access,
                                     skills))
-        if status == 200:
+        if status == 200 and isinstance(result, dict) and result.get("id") == agent_id:
             return {"id": agent_id, "name": name, "role": role, "access": access,
                     "skills": skills}
         if not _is_duplicate_id_error(status, result):

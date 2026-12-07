@@ -9,7 +9,10 @@ proposal. Each preview asked Jev for skills afresh, and an answer near the
 cut changed between the two (none, then two skills), so the brief changed,
 the code changed, and the person had to be asked again.
 """
+from unittest.mock import AsyncMock
+
 import pytest
+from fastapi import HTTPException
 
 import routes_agents
 from auth import CurrentUser
@@ -36,7 +39,7 @@ def seams(monkeypatch):
 
     async def create(token, body):
         made["body"] = body
-        return 200, {}
+        return 200, {"id": body["id"]}
 
     async def owui_id(email):
         return "u1"
@@ -79,6 +82,16 @@ async def test_yes_after_a_repeat_preview_makes_the_agent(seams):
     done = await routes_agents.make_agent(_ask(confirm=again["confirm"]), user)
     assert done.get("id", "").startswith("agent-wren-"), done
     assert "body" in seams
+
+
+@pytest.mark.parametrize("response", [None, {}, {"id": "different-agent"}])
+async def test_confirm_requires_the_saved_model_id(seams, monkeypatch, response):
+    user = CurrentUser(email=OWNER)
+    preview = await routes_agents.make_agent(_ask(), user)
+    monkeypatch.setattr(routes_agents, "_create_model", AsyncMock(return_value=(200, response)))
+    with pytest.raises(HTTPException) as refused:
+        await routes_agents.make_agent(_ask(confirm=preview["confirm"]), user)
+    assert refused.value.status_code == 502
 
 
 async def test_a_changed_brief_is_asked_again(seams):

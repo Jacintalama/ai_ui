@@ -227,7 +227,7 @@ async def test_confirming_makes_the_skills_that_were_shown(monkeypatch):
 
     async def create(token, body):
         made["body"] = body
-        return 200, {}
+        return 200, {"id": body["id"]}
 
     async def owui_id(email):
         return "u1"

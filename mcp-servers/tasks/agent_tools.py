@@ -17,6 +17,7 @@ import agent_activity
 import agent_events
 import agent_handoff
 import agent_made
+import main_assistant
 import own_mcp
 import skill_offer
 from db import session
@@ -1171,8 +1172,15 @@ async def _execute_tool_call_inner(
                 "The tool " + name + " is not available.")
 
         source = None
+        main_draft = name == "create_agent" and main_assistant.is_assistant(agent_id)
         if name.isidentifier():
-            source = await _load_native_tool_source(name, allowed_native_tools)
+            if main_draft and "agent_builder" not in (allowed_native_tools or []):
+                return outcome.refused("Agent Builder is unavailable for this request.")
+            source = await _load_native_tool_source(
+                name, ["agent_builder"] if main_draft else allowed_native_tools)
+            if not source and (main_draft or (name == "create_agent"
+                                              and allowed_native_tools == ["agent_builder"])):
+                return outcome.refused(agent_made.UNAVAILABLE)
         if source:
             # A native tool that raises lands in the catch-all below, which
             # files it as failed. One that returns a string ran, whatever the
@@ -1180,6 +1188,14 @@ async def _execute_tool_call_inner(
             # in its own words from one answering, and guessing from the words
             # is the mistake this whole change removes.
             outcome.native = True
+            if main_draft:
+                # The chat submits the approved draft on the person's next
+                # turn. The model can only preview, even if it repeats the
+                # call with a code before anyone has seen the instructions.
+                params = dict(params, confirm="")
+                result = await _run_native(source, name, params, user_email, agent_id)
+                agent_made.record_draft(params, result)
+                return outcome.ok(result)
             return outcome.ok(
                 await _run_native(source, name, params, user_email, agent_id))
 

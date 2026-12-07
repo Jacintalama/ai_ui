@@ -17,7 +17,7 @@ import agent_activity
 
 _TOOL = "create_agent"
 _MADE = "Made "
-_PREVIEW = "Here is the agent I would create."
+PREVIEW_START = "Here is the agent I would create."
 
 _seen: contextvars.ContextVar = contextvars.ContextVar("agent_made_seen",
                                                         default=None)
@@ -32,6 +32,77 @@ _NOT_YET = re.compile(r"\b(?:not|nothing|yet|once|when|after|will|until|if)\b"
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 _CODE_LINE = re.compile(r"\n*\(confirm code: [^)]*\)\s*$")
 _NAME = re.compile(r"^Name: *(.+)$", re.M)
+_DRAFT_CODE = re.compile(r"\n\n\(confirm code: ([0-9a-f]{12})\)\s*$")
+_drafts = contextvars.ContextVar("main_chat_agent_drafts", default=None)
+
+_EXPLAIN = re.compile(r"^\s*(how (?:do|can|would|to)|where|what|explain|show me how|can I)\b", re.I)
+_AGENT_OBJECT = re.compile(r"\b(?:make|create|build|set up)\s+(?:(?:me|us)\s+)?"
+                           r"(?:(?!(?:for|of|with|to|that|from)\b)[\w-]+\s+){0,5}"
+                           r"agents?\b", re.I)
+_OFFER = re.compile(
+    r"\b(?i:shall I|should I|want me to|like me to|ready to|can I|I can|I will|I['’]ll)"
+    r"\s+(?i:make|create|build)\s+"
+    r"(?:(?i:her|him|it|(?:the|this|that|your|an?) (?:AI )?agent)|[A-Z][a-zA-Z0-9]{1,23})"
+    r"\b(?:\s+(?i:now|for you))?\s*[.!?]")
+
+NO_DRAFT = ("I couldn't prepare a preview to save. Ask me to preview the agent "
+            "with its name and instructions.")
+UNAVAILABLE = "Agent Builder is unavailable for this account."
+
+
+def creation_request(text):
+    return bool(_AGENT_OBJECT.search(text) and not _EXPLAIN.search(text))
+
+
+def offered_draft(text, context):
+    """An older model-written offer can request a new preview, never a save."""
+    return bool(_OFFER.search(text) and
+                (re.search(r"\bagent\b", context + "\n" + text, re.I)
+                 or re.search(r"\binstructions\s*:", text, re.I)))
+
+
+def explicitly_confirms(text, drafts):
+    names = [re.escape(d["arguments"]["name"]) for d in drafts]
+    target = "them|all of them" if len(names) > 1 else "it|her|him|the agent|" + names[0]
+    return bool(re.fullmatch(r"(?:yes[, ]+)?(?:please )?(?:make|create) (?:"
+                             + target + r")(?: please)?[.!]?", text.strip(), re.I))
+
+
+def claims_creating(answer):
+    return claims_made(answer) or bool(re.search(
+        r"(?:^|[.!?]\s+)(?:I(?:'m| am)\s+)?(?:creating|making)\b|^created\b",
+        str(answer or "").strip(), re.I))
+
+
+@contextlib.contextmanager
+def collecting_drafts():
+    """Only the main assistant's own tool loop can propose a chat draft."""
+    drafts = []
+    token = _drafts.set(drafts)
+    try:
+        yield drafts
+    finally:
+        _drafts.reset(token)
+
+
+def draft_from_result(arguments, result):
+    """Pair the issued code with the arguments and preview it belongs to."""
+    if not isinstance(result, str) or not result.startswith(PREVIEW_START):
+        return None
+    code = _DRAFT_CODE.search(result)
+    if not code:
+        return None
+    args = {k: arguments[k] for k in ("name", "instructions", "role", "access", "skills")
+            if k in arguments}
+    return {"arguments": dict(args, confirm=code[1]), "preview": result[:code.start()]}
+
+
+def record_draft(arguments, result):
+    drafts = _drafts.get()
+    if drafts is not None:
+        draft = draft_from_result(arguments, result)
+        if draft and draft not in drafts:
+            drafts.append(draft)
 
 
 def _named(tool) -> bool:
@@ -58,7 +129,7 @@ def note(tool, status, result) -> None:
         text = result if isinstance(result, str) else ""
         if text.startswith(_MADE):
             seen.append(("made", text))
-        elif text.startswith(_PREVIEW):
+        elif text.startswith(PREVIEW_START):
             seen.append(("preview", text))
     except Exception:
         pass
@@ -110,7 +181,7 @@ def checked(answer, seen):
         name = _NAME.search(preview)
         who = name.group(1).strip() if name else "The agent"
         body = _CODE_LINE.sub("", preview).strip()
-        body = body.replace(_PREVIEW + " Nothing has been made yet.", "").strip()
+        body = body.replace(PREVIEW_START + " Nothing has been made yet.", "").strip()
         return ("%s is not made yet. Here is what it would be:\n\n%s"
                 % (who, body))
     except Exception:
