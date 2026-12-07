@@ -15,6 +15,22 @@
             position: static; max-height: none; width: 100%; }
   }
 
+/* --- a phone ---------------------------------------------------------------
+   The row beside The Brain wraps rather than running off the screen. On
+   the live site at 487px it was 770px wide: search and zoom off screen, and
+   Meet at 389 to 442px, which is off a 390px phone (Playwright, 2026-12-04).
+   The buttons come first and the row of them takes its own line; each
+   button stays on one line ("Call a team meeting" broke onto three). An
+   open chat window keeps to the lower half, so the row and some of the
+   floor stay in sight above it (it covered 71% of the pane). */
+@media (max-width: 720px) {
+  .brain { flex-wrap: wrap; row-gap: 8px; }
+  .brain .search { flex: 1 1 120px; min-width: 0; }
+  .brain-actions { order: 3; flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; }
+  .brain-actions .btn { white-space: nowrap; }
+  .cw { height: min(560px, 55vh); }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation: none !important;
