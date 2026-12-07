@@ -114,7 +114,7 @@ def match_agents(text: str, agents) -> list[dict]:
 
 
 #: Words that open a rule. Only a hint: Jev is asked before it counts.
-_RULE_CUE = re.compile(r"(when|whenever|(?:every|each|any) ?time|automations?)",
+_RULE_CUE = re.compile(r"\b(when|whenever|(?:every|each|any) ?time|automations?)\b",
                        re.IGNORECASE)
 
 
