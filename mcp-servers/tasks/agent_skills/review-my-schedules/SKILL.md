@@ -1,6 +1,6 @@
 ---
 name: review-my-schedules
-description: Show what is set to run automatically and whether it should still be. Use when asked about schedules, automations, what runs automatically, or to tidy up recurring jobs.
+description: "Review my schedules: show the cron jobs that run on a timer and whether each should still run. Use when asked to review or tidy up schedules, cron jobs or recurring jobs. Not for automations, which start when something happens."
 allowed-tools: schedules
 metadata:
   tags: automation

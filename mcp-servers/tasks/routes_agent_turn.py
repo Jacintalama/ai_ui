@@ -2812,6 +2812,37 @@ async def _resume_held(body: ChatIn, held: dict, approved: bool) -> dict | None:
     return _reply([turn], queue=[], marker="")
 
 
+async def _rule_for_agent(body: ChatIn, text: str, agents: list[dict],
+                          named: list[dict]) -> dict | None:
+    """The assistant setting up an automation for an agent this message
+    names, or None to let that agent answer. Never raises.
+
+    "When an email from Ana comes in, have Kai summarise it" names Kai and is
+    not for him: it asks for a rule he does the work of later. Sent to him, a
+    read only agent answered that it may not create automations (live,
+    2026-12-07). Jev is asked only when the words already read like a rule,
+    and only about this one tool: _tool_pick falls back to the tools this
+    chat used a moment ago, which would make every later question a rule.
+    """
+    try:
+        if not agent_routing.rule_for(text, named):
+            return None
+        if not _assistant_on() or not agent_llm.can_run(main_assistant.agent()):
+            return None
+        if "automations" not in await _every_tool_for(body.user_email):
+            return None
+        if not await agent_jev.pick_tools(body.user_email, text, ["automations"]):
+            return None
+        picked = list(await _tool_pick(body, text) or [])
+        if "automations" not in picked:
+            picked.append("automations")
+        return await _assistant_reply(body, text, agents, picked=picked)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not check for a rule; the named agent answers",
+                       exc_info=True)
+        return None
+
+
 async def _route_chat(body: ChatIn, x_internal_secret: str = "") -> dict:
     """Who should answer this message, one turn each.
 
@@ -2843,6 +2874,14 @@ async def _route_chat(body: ChatIn, x_internal_secret: str = "") -> dict:
     else:
         named = _mentioned(text, agents,
                            route_only=bool(getattr(body, "route_only", False)))
+
+    if named and not forced and getattr(body, "route_only", False):
+        ruled = await _rule_for_agent(body, text, agents, named)
+        if ruled is not None:
+            # Their next message answers the assistant, not an agent this
+            # chat was talking to before.
+            await _clear_pin(key)
+            return ruled
 
     if named:
         # Naming agents switches rather than stacking: the LAST one named is
