@@ -194,6 +194,7 @@ class Tools:
         URL where the thing happens).
         `watch` is needed for email and trello. For email, a Gmail search
         you write from their words: from:ana@acme.com, subject:invoice,
+        subject:"monthly invoice" (quotes round more than one word),
         has:attachment, from:(a@b.c OR d@e.f). No dates in it. It runs the
         agent once per matching email, so if they did not say which emails
         ("a client", "someone"), ask who or what subject first; never guess

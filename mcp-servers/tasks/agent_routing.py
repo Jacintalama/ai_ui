@@ -113,6 +113,22 @@ def match_agents(text: str, agents) -> list[dict]:
     return [a for _, a in found]
 
 
+#: Words that open a rule. Only a hint: Jev is asked before it counts.
+_RULE_CUE = re.compile(r"(when|whenever|(?:every|each|any) ?time|automations?)",
+                       re.IGNORECASE)
+
+
+def rule_for(text, named) -> bool:
+    """True when this may be a rule an agent does the work of later ("when
+    an email comes in, have Kai summarise it") rather than something said to
+    that agent: a rule's words come before any agent's name. Pure."""
+    hay = text if isinstance(text, str) else ""
+    cue = _RULE_CUE.search(hay)
+    return bool(cue and named
+                and match_agents(hay[cue.end():], named)
+                and not match_agents(hay[:cue.start()], named))
+
+
 def match_agent(text: str, agents) -> dict | None:
     """The FIRST agent whose name is spoken, or None.
 
