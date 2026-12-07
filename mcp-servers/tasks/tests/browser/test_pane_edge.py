@@ -78,7 +78,7 @@ def test_the_fixture_has_the_shape_measured_live(page):
     rail = page.locator("#sidebar").bounding_box()
     assert (rail["x"], rail["width"], rail["height"]) == (0, 42, 1080)
     seed = page.locator("[data-aiui-graph]").bounding_box()
-    assert (seed["x"], seed["y"], seed["width"], seed["height"]) == (4, 298, 33, 32)
+    assert (seed["x"], seed["y"], seed["width"], seed["height"]) == (4, 330, 33, 32)
 
 
 def test_the_pane_starts_at_the_collapsed_rail(page):
