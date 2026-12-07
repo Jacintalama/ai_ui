@@ -41,6 +41,7 @@ STATIC = HERE.parents[1] / "static"
 # changed to get rid of.
 ENTRIES = [
     ("data-aiui-build-website", "App Builder", None),
+    ("data-aiui-creations", "Creations", None),
     ("data-aiui-video-gen", "Video Generation", None),
     ("data-aiui-cron-jobs", "Cron Jobs", None),
     ("data-aiui-channels", "Channels", None),
