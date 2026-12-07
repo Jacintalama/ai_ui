@@ -44,7 +44,7 @@
   // in 12 of 20 browser runs against production's files; a reload at "/" in
   // 0 of 10. Both path lists are kept equal to NAV_ENTRIES by
   // tests/test_feature_pages_embed.py.
-  const AIUI_URL_PATHS = ["/app-builder", "/cronjobs", "/cronjobs/output",
+  const AIUI_URL_PATHS = ["/app-builder", "/creations", "/cronjobs", "/cronjobs/output",
                           "/video-generation", "/channel", "/ai-agents",
                           "/ai-agents/office", "/graph"];
   const AIUI_PENDING_KEY = "__aiuiOpenPath";
@@ -163,10 +163,11 @@
   // WebUI's exact Tailwind classes + layout), relabel them, swap the icon
   // glyph, and drive navigation from a capture-phase click handler.
   //
-  // Three entries are injected, in this order under Workspace:
+  // The first entries, in this order under Workspace:
   //   1. App Builder       -> /app-builder
-  //   2. Video Generation  -> /video-generation
-  //   3. Cron Jobs         -> /cronjobs
+  //   2. Creations         -> /creations
+  //   3. Video Generation  -> /video-generation
+  //   4. Cron Jobs         -> /cronjobs
   //
   // All of them open INSIDE the shell (cfg.embed), like Channels and Graph.
   // They used to navigate away, which threw the whole Open WebUI app out and
@@ -204,6 +205,26 @@
           svg.setAttribute("stroke-linecap", "round");
           svg.setAttribute("stroke-linejoin", "round");
           svg.innerHTML = '<polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline>';
+        },
+      },
+      {
+        attr: "data-aiui-creations",
+        // A placeholder for now (2026-12-07): the page says what is coming.
+        allUsers: true,
+        label: "Creations",
+        title: "Creations: pages, small tools and charts made in chat",
+        href: "/tasks/static/creations.html",
+        urlPath: "/creations",
+        embed: true,
+        // circle, square and triangle glyph
+        setIcon: (svg) => {
+          svg.setAttribute("viewBox", "0 0 24 24");
+          svg.setAttribute("fill", "none");
+          svg.setAttribute("stroke", "currentColor");
+          svg.setAttribute("stroke-width", "2");
+          svg.setAttribute("stroke-linecap", "round");
+          svg.setAttribute("stroke-linejoin", "round");
+          svg.innerHTML = '<path d="M12 3l5 8H7z"></path><rect x="3" y="14" width="7" height="7" rx="1"></rect><circle cx="17.5" cy="17.5" r="3.5"></circle>';
         },
       },
       {

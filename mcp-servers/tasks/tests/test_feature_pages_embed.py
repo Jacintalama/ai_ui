@@ -31,6 +31,7 @@ JS = (pathlib.Path(__file__).resolve().parents[1]
 # label -> (what the iframe loads, what the address bar says)
 EMBEDDED = {
     "App Builder": ("/tasks/app-builder", "/app-builder"),
+    "Creations": ("/tasks/static/creations.html", "/creations"),
     "Video Generation": ("/tasks/static/video.html", "/video-generation"),
     "Cron Jobs": ("/tasks/static/cron.html", "/cronjobs"),
     # A pane with a URL and no sidebar row: reached from the notice under
