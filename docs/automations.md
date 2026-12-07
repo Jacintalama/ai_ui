@@ -25,13 +25,15 @@ automation**. The rule gets its own URL.
 Type it: "when a new lead comes in from my website form, have Ada write a
 first reply and add a to-do, and post it to my Discord". The main chat's
 assistant picks the Automations tool, asks you to confirm, makes the rule
-and hands back its URL. "List my automations", "pause the lead rule",
+and hands back its URL. An email or a Trello list can start one too:
+"when an email from ana@acme.com comes in, have Ada draft a reply", "when
+a card lands in To Do on my Work board, have Kai write a plan". It finds
+the list by name and asks if two match. "List my automations", "pause the lead rule",
 "run the invoice rule now" work the same way. Anything on a timer
 ("every Monday at nine") is a schedule, and the chat makes those too.
 
-The tool is `open-webui-functions/automations_tool.py`, installed by
-pasting into Workspace → Tools and enabling it on Auto, like the Agent
-Builder.
+The tool is `open-webui-functions/automations_tool.py`, updated
+through Open WebUI's API with `scripts/insert_automations_tool.py`.
 
 ## The URL
 
