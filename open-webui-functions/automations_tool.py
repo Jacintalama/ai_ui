@@ -1,8 +1,8 @@
 """
 title: Automations
 author: Ralph Benitez
-version: 1.0.0
-description: Set up rules from the chat: when something posts to a rule's URL, one of your agents does what you said and the answer goes where you chose. List, pause, resume, run or delete your rules.
+version: 1.1.0
+description: Set up rules from the chat: when an email arrives, a Trello card lands on a list, or something posts to a rule's URL, one of your agents does what you said and the answer goes where you chose. List, pause, resume, run or delete your rules.
 requirements: httpx
 """
 # Holds no secret, the way agent_builder_tool.py and schedules_tool.py do: it
@@ -19,6 +19,9 @@ from pydantic import BaseModel, Field
 
 DELIVERIES = {"chat": "in the agent's chat", "discord": "in your Discord thread",
               "none": "only to whoever calls the URL"}
+WEBHOOK, EMAIL, TRELLO = "webhook", "email", "trello"
+#: Trello lists named when the one asked for is not there.
+LISTS_SHOWN = 20
 
 
 class Tools:
@@ -76,18 +79,81 @@ class Tools:
         loose = [a for a in rules if want in str(a.get("name") or "").lower()]
         return loose[0] if len(loose) == 1 else None
 
-    def _describe(self, a: dict) -> str:
-        return ("%s: %s, answers %s%s" % (
-            a.get("name"), a.get("agent_name") or a.get("agent_id"),
+    async def _trello_lists(self, email: str):
+        """(this person's Trello lists, "") or (None, why not). Each is
+        {"id", "name", "board"}."""
+        ok, data = await self._call("GET", "/api/tasks/automations/trello/lists", email)
+        if not ok:
+            return None, data
+        if not data.get("connected"):
+            return None, "Connect Trello in Connections first, then ask me again."
+        return [{"id": str(l.get("id") or ""), "name": str(l.get("name") or ""),
+                 "board": str(b.get("name") or "")}
+                for b in (data.get("boards") or []) for l in (b.get("lists") or [])], ""
+
+    def _list_label(self, l: dict) -> str:
+        return "%s on %s" % (l["name"], l["board"])
+
+    async def _find_list(self, email: str, watch: str, board: str):
+        """(the one list they mean, "") or (None, what to ask them)."""
+        def plain(value) -> str:
+            return " ".join(str(value or "").split()).casefold()
+
+        want, on = plain(watch), plain(board)
+        if not want:
+            return None, "Which Trello list should it watch?"
+        lists, why = await self._trello_lists(email)
+        if lists is None:
+            return None, why
+
+        def closest(rows: list, key: str, value: str) -> list:
+            # The whole name beats a part of one: "done" is Done, not
+            # "Done last week".
+            return ([r for r in rows if plain(r[key]) == value]
+                    or [r for r in rows if value in plain(r[key])])
+
+        found = [l for l in lists if l["id"] == want]
+        if not found:
+            found = closest(closest(lists, "board", on) if on else lists, "name", want)
+        if len(found) == 1:
+            return found[0], ""
+        labels = [self._list_label(l) for l in found or lists]
+        if found:
+            if len(set(labels)) < len(labels):
+                # They read the same, so only the id is left to choose by.
+                labels = ["%s (%s)" % (a, l["id"]) for a, l in zip(labels, found)]
+            return None, "Which list do you mean: %s?" % "; ".join(labels[:LISTS_SHOWN])
+        more = len(labels) - LISTS_SHOWN
+        return None, "There is no Trello list called %s%s. Your lists: %s%s." % (
+            watch.strip(), (" on " + board.strip()) if on else "",
+            "; ".join(labels[:LISTS_SHOWN]), " and %d more" % more if more > 0 else "")
+
+    def _starts(self, a: dict, names: dict) -> str:
+        if a.get("trigger") == EMAIL:
+            return "when an email matching %s arrives" % a.get("trigger_query")
+        if a.get("trigger") == TRELLO:
+            return "when a card arrives or changes on %s" % (
+                names.get(a.get("trigger_query")) or "a Trello list")
+        return "when something posts to its URL"
+
+    def _describe(self, a: dict, names: dict) -> str:
+        trouble = str(a.get("last_error") or "").strip()
+        return ("%s: starts %s, %s, answers %s%s%s" % (
+            a.get("name"), self._starts(a, names), a.get("agent_name") or a.get("agent_id"),
             DELIVERIES.get(a.get("deliver_to"), a.get("deliver_to")),
-            "" if a.get("enabled", True) else " (paused)"))
+            "" if a.get("enabled", True) else " (paused)",
+            " (it cannot look right now: %s)" % trouble if trouble else ""))
+
+    def _has_url(self, rule: dict) -> bool:
+        return rule.get("trigger") not in (EMAIL, TRELLO)
 
     # --------------------------------------------------------------------- tools
 
     async def list_my_automations(self, __user__: dict = {}) -> str:
         """List the automations this person has: rules that run one of their
-        agents when something posts to the rule's URL. Use this before
-        making, pausing or deleting one."""
+        agents when an email arrives, a card lands on a Trello list, or
+        something posts to the rule's URL. Use this before making, pausing
+        or deleting one."""
         email = self._email(__user__)
         if not email:
             return "I do not know who is asking, so I cannot list your automations."
@@ -98,41 +164,77 @@ class Tools:
             return ("You have no automations yet. I can make one: tell me what "
                     "should happen, which agent should do it, and where the "
                     "answer should go.")
-        return "Your automations: " + "; ".join(self._describe(a) for a in rules) + "."
+        names = {}
+        if any(a.get("trigger") == TRELLO for a in rules):
+            lists, _ = await self._trello_lists(email)
+            names = {l["id"]: self._list_label(l) for l in lists or []}
+        return "Your automations: " + "; ".join(self._describe(a, names) for a in rules) + "."
 
     async def create_automation(self, name: str, agent: str, instructions: str,
-                                deliver_to: str = "chat", __user__: dict = {}) -> str:
-        """Make an automation: a rule with its own URL. When anything posts
-        to that URL (a website form, Zapier, n8n, a GitHub webhook, a phone
-        shortcut), the agent does what `instructions` says with what was
-        posted, and the answer goes to `deliver_to`. Use this when the
-        person says "when X happens, have Y do Z" or "every time a lead
-        comes in". NOT for anything on a timer ("every Monday at nine",
-        "each morning"): that is a schedule, made with the Schedules tool.
+                                deliver_to: str = "chat", trigger: str = "webhook",
+                                watch: str = "", board: str = "",
+                                __user__: dict = {}) -> str:
+        """Make an automation: a rule that runs one of the person's agents
+        each time something happens, and sends the answer to `deliver_to`.
+        Use this when the person says "when X happens, have Y do Z", "when
+        an email from Ana comes in", "when a card lands in To Do" or "every
+        time a lead comes in". NOT for anything on a timer ("every Monday at
+        nine", "each morning"): that is a schedule, made with the Schedules
+        tool.
         `name` is short, as they would recognise it ("New website lead").
         `agent` is the name of one of their agents. `instructions` is what
         the agent should do each time, in plain sentences. `deliver_to` is
         chat (the agent's chat in the office), discord (their Discord
         thread) or none (only the caller of the URL gets the answer); use
-        chat unless they said otherwise. The person then puts the URL where
-        the thing happens."""
+        chat unless they said otherwise.
+        `trigger` is what starts it: email (an email arrives in their
+        Gmail), trello (a card arrives or changes on one of their Trello
+        lists) or webhook (anything posts to the rule's own URL: a website
+        form, Zapier, n8n, a GitHub webhook, a phone shortcut; they put the
+        URL where the thing happens).
+        `watch` is needed for email and trello. For email, a Gmail search
+        you write from their words: from:ana@acme.com, subject:invoice,
+        has:attachment, from:(a@b.c OR d@e.f). No dates in it. It runs the
+        agent once per matching email, so if they did not say which emails
+        ("a client", "someone"), ask who or what subject first; never guess
+        an address. For trello, the list's name as they said it. `board` is
+        the Trello board's name, only if they named one."""
         email = self._email(__user__)
         if not email:
             return "I do not know who is asking, so I cannot make an automation."
+        trigger = (trigger or WEBHOOK).strip().lower()
+        query, where = "", ""
+        if trigger == EMAIL:
+            query = (watch or "").strip()
+        elif trigger == TRELLO:
+            found, why = await self._find_list(email, watch, board)
+            if found is None:
+                return "Nothing was made: " + why
+            query, where = found["id"], self._list_label(found)
         ok, data = await self._call("POST", "/api/tasks/automations", email, {
             "name": (name or "").strip(), "agent": (agent or "").strip(),
             "instructions": (instructions or "").strip(),
-            "deliver_to": (deliver_to or "chat").strip().lower()})
+            "deliver_to": (deliver_to or "chat").strip().lower(),
+            "trigger": trigger, "trigger_query": query})
         if not ok:
             return "Nothing was made: " + data
-        return ("Made the automation %s. %s will do that whenever something posts "
-                "to this URL, and the answer goes %s:\n%s\nPut the URL where the "
-                "thing happens: a form, Zapier, n8n, a GitHub webhook or a phone "
-                "shortcut. Only an agent set to All changes things on such a run; "
-                "the others read and answer." % (
-                    data.get("name", name), data.get("agent_name") or agent,
-                    DELIVERIES.get(data.get("deliver_to"), data.get("deliver_to")),
-                    data.get("hook_url", "")))
+        # skill_offer.counts knows a made automation by these first words.
+        made = "Made the automation %s. %s will do that " % (
+            data.get("name", name), data.get("agent_name") or agent)
+        answer = DELIVERIES.get(data.get("deliver_to"), data.get("deliver_to"))
+        acts = ("Only an agent set to All changes things on such a run; one set to "
+                "Ask asks first, and one set to Read reads and answers.")
+        if trigger == EMAIL:
+            return made + ("whenever an email matching %s arrives in your Gmail, and the "
+                           "answer goes %s. It looks once a minute, only at new email, and "
+                           "needs Gmail connected in Connections. %s" % (query, answer, acts))
+        if trigger == TRELLO:
+            return made + ("whenever a card arrives or changes on %s in Trello, and the "
+                           "answer goes %s. It looks once a minute. %s" % (where, answer, acts))
+        return made + ("whenever something posts to this URL, and the answer goes %s:\n%s\n"
+                       "Put the URL where the thing happens: a form, Zapier, n8n, a GitHub "
+                       "webhook or a phone shortcut. %s" % (
+                           answer, data.get("hook_url", ""), acts))
 
     async def _set_enabled(self, name: str, enabled: bool, __user__: dict) -> str:
         email = self._email(__user__)
@@ -150,12 +252,15 @@ class Tools:
                                     email, {"enabled": enabled})
         if not ok:
             return "Nothing changed: " + data
+        if not self._has_url(rule):
+            return ("Paused %s. It starts nothing until you resume it."
+                    if not enabled else "Resumed %s. It is watching again.") % rule.get("name")
         return ("Paused %s. Its URL answers nothing until you resume it."
                 if not enabled else "Resumed %s. Its URL works again.") % rule.get("name")
 
     async def pause_automation(self, name: str, __user__: dict = {}) -> str:
-        """Pause one of this person's automations by name. Its URL stops
-        working until it is resumed; nothing is deleted."""
+        """Pause one of this person's automations by name. It starts
+        nothing until it is resumed; nothing is deleted."""
         return await self._set_enabled(name, False, __user__)
 
     async def resume_automation(self, name: str, __user__: dict = {}) -> str:
@@ -163,7 +268,7 @@ class Tools:
         return await self._set_enabled(name, True, __user__)
 
     async def delete_automation(self, name: str, __user__: dict = {}) -> str:
-        """Delete one of this person's automations by name. Its URL stops
+        """Delete one of this person's automations by name. It stops
         working at once and its runs are gone. Pause instead unless they
         said delete."""
         email = self._email(__user__)
@@ -180,7 +285,8 @@ class Tools:
         ok, data = await self._call("DELETE", "/api/tasks/automations/" + str(rule["id"]), email)
         if not ok:
             return "Nothing was deleted: " + data
-        return "Deleted %s. Its URL no longer works." % rule.get("name")
+        return ("Deleted %s. Its URL no longer works." if self._has_url(rule)
+                else "Deleted %s. It no longer runs.") % rule.get("name")
 
     async def run_automation(self, name: str, note: str = "", __user__: dict = {}) -> str:
         """Run one of this person's automations now, by name, as a test or

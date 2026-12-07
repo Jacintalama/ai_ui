@@ -1213,9 +1213,10 @@ REPLY_YES_OR_NO = "Reply yes to let it, or no to skip."
 
 
 def _plain_question(agent_name: str, calls) -> str | None:
-    """Starting a build or a video, asked as a sentence, or None.
+    """Starting a build or a video, or making an automation, asked in plain
+    words, or None.
 
-    These two spend money and are what most people are asked first, and
+    The first two spend money and are what most people are asked first, and
     their raw form read "create_app / description: Tip calculator ... number
     of people to s". Only ever one call, because a sentence about one of two
     would hide the other, and every word past the opening comes from the
@@ -1245,6 +1246,28 @@ def _plain_question(agent_name: str, calls) -> str | None:
         opening = (("%s wants to make a video of %s." % (agent_name, said("url")))
                    if agent_name else "Make a video of %s?" % said("url"))
         details = [said("title"), said("description")]
+    elif tool == "create_automation" and said("instructions"):
+        # Seven arguments, and the list below stops at MAX_ARGS_SHOWN, which
+        # could hide the one that says what it watches (2026-12-07).
+        opening = (("%s wants to make this automation." % agent_name)
+                   if agent_name else "Make this automation?")
+        trigger = said("trigger").lower() or "webhook"
+        if trigger == "email":
+            starts = "an email matching %s arrives" % (said("watch") or "(nothing given)")
+        elif trigger == "trello":
+            starts = "a card arrives or changes on the Trello list %s%s" % (
+                said("watch") or "(none given)",
+                (" on " + said("board")) if said("board") else "")
+        elif trigger == "webhook":
+            starts = "something posts to its own URL"
+        else:
+            starts = trigger
+        to = said("deliver_to").lower() or "chat"
+        details = ["Name: " + said("name"), "Starts when: " + starts,
+                   "Agent: " + said("agent"), "Does: " + said("instructions"),
+                   "Answer goes to: " + {
+                       "chat": "the agent's chat", "discord": "your Discord thread",
+                       "none": "whoever calls the URL"}.get(to, to)]
     else:
         return None
     lines = [opening, ""] + [d for d in details if d]
@@ -1261,7 +1284,7 @@ def approval_question(agent_name: str, calls) -> str:
     pipe's wording, here since Auto renders what this service sends.
 
     `_plain_question` is the exception, for the two calls that start paid
-    work, and it is built from the arguments rather than written per case."""
+    work and the one that makes a rule, and it is built from the arguments rather than written per case."""
     plain = _plain_question(agent_name, calls)
     if plain is not None:
         return plain

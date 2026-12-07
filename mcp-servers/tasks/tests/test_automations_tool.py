@@ -42,6 +42,10 @@ def _wire(tool, rules=None, replies=None):
 def test_jev_knows_the_tool_and_what_it_is_for():
     note = agent_jev.TOOL_NOTES["automations"]
     assert "happens" in note and "timer" in note
+    # What can start one is named: "start an automation when a Trello card
+    # moves to Review" scored 0.74 to 0.77 at the 0.75 cut without it, and
+    # 0.89 to 0.91 with it (production, 2026-12-07).
+    assert "email" in note and "Trello" in note
 
 
 def test_the_writes_ask_first_and_the_listing_does_not():
@@ -64,7 +68,8 @@ async def test_the_tool_makes_a_rule_as_the_person_and_hands_back_the_url():
     assert "in your Discord thread" in said and "Only an agent set to All" in said
     assert calls == [("POST", "/api/tasks/automations", "r@example.com",
                       {"name": "New website lead", "agent": "Ada",
-                       "instructions": "Write a first reply.", "deliver_to": "discord"})]
+                       "instructions": "Write a first reply.", "deliver_to": "discord",
+                       "trigger": "webhook", "trigger_query": ""})]
 
 
 async def test_a_refusal_is_passed_on_as_the_servers_sentence():
@@ -79,8 +84,9 @@ async def test_listing_reads_as_a_sentence():
     tool = _tool()
     _wire(tool)
     said = await tool.list_my_automations(__user__={"email": "r@example.com"})
-    assert said == ("Your automations: New website lead: Ada, answers in your Discord thread; "
-                    "Invoice paid: Mia, answers in the agent's chat (paused).")
+    assert said == ("Your automations: New website lead: starts when something posts to its URL, "
+                    "Ada, answers in your Discord thread; Invoice paid: starts when something "
+                    "posts to its URL, Mia, answers in the agent's chat (paused).")
     _wire(tool, rules=[])
     assert "no automations yet" in await tool.list_my_automations(__user__={"email": "r@example.com"})
 
@@ -113,6 +119,158 @@ async def test_running_one_now_returns_the_answer_and_where_it_went():
         "status": "failed", "answer": "", "notes": ["The agent could not finish this run."]})})
     said = await tool.run_automation("New website lead", __user__={"email": "r@example.com"})
     assert said == "New website lead did not finish: The agent could not finish this run."
+
+
+# --- started by an email or a Trello list (2026-12-07) ---------------------------
+
+ME = {"email": "r@example.com"}
+TODO, TODO2, REVIEW = "a" * 24, "b" * 24, "c" * 24
+BOARDS = {"connected": True, "boards": [
+    {"id": "b1", "name": "Work", "lists": [{"id": TODO, "name": "To Do"},
+                                           {"id": REVIEW, "name": "In Review"}]},
+    {"id": "b2", "name": "Home", "lists": [{"id": TODO2, "name": "To Do"}]}]}
+MADE = ("POST", "/api/tasks/automations")
+LISTS = ("GET", "/api/tasks/automations/trello/lists")
+
+
+def _made(trigger, query):
+    return True, {"name": "Rule", "agent_name": "Ada", "deliver_to": "chat",
+                  "trigger": trigger, "trigger_query": query,
+                  "hook_url": "https://io.example.com/api/tasks/hooks/hk_tok"}
+
+
+def _posted(calls):
+    return [c[3] for c in calls if c[:2] == MADE]
+
+
+async def test_an_email_can_start_one():
+    tool = _tool()
+    calls = _wire(tool, replies={MADE: _made("email", "from:ana@acme.com")})
+    said = await tool.create_automation("Rule", "Ada", "Draft a reply.", trigger="email",
+                                        watch="from:ana@acme.com", __user__=ME)
+    body, = _posted(calls)
+    assert body["trigger"] == "email" and body["trigger_query"] == "from:ana@acme.com"
+    # skill_offer counts a made automation by these words.
+    assert said.startswith("Made the automation Rule. Ada will do that")
+    assert "from:ana@acme.com" in said and "Gmail" in said
+    assert "hooks/" not in said, "an email rule has no use for a URL"
+
+
+async def test_a_search_the_server_refuses_says_why():
+    tool = _tool()
+    _wire(tool, replies={MADE: (False, "Leave the dates out.")})
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="email",
+                                        watch="after:2026/1/1", __user__=ME)
+    assert said == "Nothing was made: Leave the dates out."
+
+
+async def test_a_trello_list_is_found_by_its_name():
+    tool = _tool()
+    calls = _wire(tool, replies={LISTS: (True, BOARDS), MADE: _made("trello", REVIEW)})
+    said = await tool.create_automation("Rule", "Ada", "Plan it.", trigger="trello",
+                                        watch="in review", __user__=ME)
+    body, = _posted(calls)
+    assert body["trigger"] == "trello" and body["trigger_query"] == REVIEW
+    assert "In Review on Work" in said and REVIEW not in said and "hooks/" not in said
+
+
+async def test_two_lists_with_that_name_ask_which_board():
+    tool = _tool()
+    calls = _wire(tool, replies={LISTS: (True, BOARDS), MADE: _made("trello", TODO2)})
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="trello",
+                                        watch="To Do", __user__=ME)
+    assert _posted(calls) == []
+    assert said.startswith("Nothing was made") and "To Do on Work" in said and "To Do on Home" in said
+    await tool.create_automation("Rule", "Ada", "x", trigger="trello",
+                                 watch="To Do", board="home", __user__=ME)
+    assert _posted(calls)[0]["trigger_query"] == TODO2
+
+
+async def test_the_whole_name_beats_a_part_of_one():
+    tool = _tool()
+    boards = {"connected": True, "boards": [{"id": "b", "name": "Work", "lists": [
+        {"id": TODO, "name": "Done"}, {"id": REVIEW, "name": "Done last week"}]}]}
+    calls = _wire(tool, replies={LISTS: (True, boards), MADE: _made("trello", TODO)})
+    await tool.create_automation("Rule", "Ada", "x", trigger="trello", watch="done", __user__=ME)
+    assert _posted(calls)[0]["trigger_query"] == TODO
+
+
+async def test_two_lists_that_read_the_same_can_still_be_told_apart():
+    """Same list name, same board name: only the id is left to choose by."""
+    tool = _tool()
+    boards = {"connected": True, "boards": [
+        {"id": "b1", "name": "Work", "lists": [{"id": TODO, "name": "To Do"}]},
+        {"id": "b2", "name": "Work", "lists": [{"id": TODO2, "name": "To Do"}]}]}
+    calls = _wire(tool, replies={LISTS: (True, boards), MADE: _made("trello", TODO2)})
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="trello", watch="To Do", __user__=ME)
+    assert TODO in said and TODO2 in said
+    await tool.create_automation("Rule", "Ada", "x", trigger="trello", watch=TODO2, __user__=ME)
+    assert _posted(calls)[0]["trigger_query"] == TODO2
+
+
+async def test_a_list_that_is_not_there_or_no_trello_makes_nothing():
+    tool = _tool()
+    calls = _wire(tool, replies={LISTS: (True, BOARDS)})
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="trello", watch="Nope", __user__=ME)
+    assert "no Trello list called Nope" in said and "In Review on Work" in said
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="trello", __user__=ME)
+    assert "Which Trello list" in said
+    calls2 = _wire(tool, replies={LISTS: (True, {"connected": False, "boards": []})})
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="trello", watch="To Do", __user__=ME)
+    assert "Connect Trello" in said
+    calls3 = _wire(tool, replies={LISTS: (False, "Your Trello connection was rejected.")})
+    said = await tool.create_automation("Rule", "Ada", "x", trigger="trello", watch="To Do", __user__=ME)
+    assert said == "Nothing was made: Your Trello connection was rejected."
+    assert _posted(calls) == _posted(calls2) == _posted(calls3) == []
+
+
+async def test_the_listing_says_what_starts_each_one_and_what_is_wrong():
+    tool = _tool()
+    base = {"agent_name": "Ada", "deliver_to": "chat", "enabled": True}
+    rules = [dict(base, id="1", name="Mail", trigger="email", trigger_query="from:a@b.c",
+                  last_error="Google is not connected."),
+             dict(base, id="2", name="Cards", trigger="trello", trigger_query=REVIEW)]
+    calls = _wire(tool, rules=rules, replies={LISTS: (True, BOARDS)})
+    said = await tool.list_my_automations(__user__=ME)
+    assert "starts when an email matching from:a@b.c arrives" in said
+    assert "Google is not connected." in said
+    assert "starts when a card arrives or changes on In Review on Work" in said
+    # Trello down is not a reason to list nothing.
+    _wire(tool, rules=rules, replies={LISTS: (False, "no")})
+    said = await tool.list_my_automations(__user__=ME)
+    assert "on a Trello list" in said and REVIEW not in said
+    # And nobody without a Trello rule waits on Trello.
+    calls = _wire(tool, rules=rules[:1])
+    await tool.list_my_automations(__user__=ME)
+    assert [c[1] for c in calls] == ["/api/tasks/automations"]
+
+
+async def test_pausing_one_with_no_url_does_not_talk_about_a_url():
+    tool = _tool()
+    _wire(tool, rules=[{"id": "1", "name": "Mail", "trigger": "email", "enabled": True}])
+    for said in (await tool.pause_automation("Mail", __user__=ME),
+                 await tool.resume_automation("Mail", __user__=ME),
+                 await tool.delete_automation("Mail", __user__=ME)):
+        assert "URL" not in said
+
+
+def test_the_question_before_making_one_shows_what_starts_it():
+    import json
+    import routes_agent_turn as rt
+
+    def ask(**args):
+        return rt.approval_question("", [{"function": {
+            "name": "create_automation", "arguments": json.dumps(args)}}])
+    said = ask(name="Client mail", agent="Ada", instructions="Draft a reply.",
+               trigger="email", watch="from:ana@acme.com")
+    assert said.startswith("Make this automation?")
+    for part in ("Client mail", "Ada", "Draft a reply.", "from:ana@acme.com", "email"):
+        assert part in said, said
+    said = ask(name="Cards", agent="Kai", instructions="Plan it.", deliver_to="discord",
+               trigger="trello", watch="To Do", board="Work")
+    assert "To Do on Work" in said and "Discord" in said
+    said = ask(name="Lead", agent="Ada", instructions="Reply.")
+    assert "its own URL" in said and "agent's chat" in said
 
 
 def test_no_dashes_in_the_tool_copy():

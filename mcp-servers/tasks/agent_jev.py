@@ -628,9 +628,10 @@ TOOL_NOTES = {
     "agents": "asking the person's agents a question",
     "agent_builder": "making new AI agents or a team of agents for the "
                      "person, or listing their agents",
-    "automations": "rules that run one of the person's agents when something "
-                   "happens or arrives (a lead, a form, a webhook, an event), "
-                   "not on a timer: making, listing, pausing or deleting them",
+    "automations": "rules that run one of the person's agents each time "
+                   "something happens or arrives (an email from somebody, a "
+                   "card on a Trello list, a lead, a form, a webhook), not on "
+                   "a timer: making, listing, pausing or deleting them",
     # Measured against the live router on 2026-10-30, not reasoned about.
     # Four ways of asking about a connected Trello picked this tool 3 times
     # out of 12 while the note read "GitHub, Notion, ClickUp, n8n
