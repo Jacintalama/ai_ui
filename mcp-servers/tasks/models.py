@@ -269,6 +269,9 @@ class Automation(Base):
     last_run_at = Column(DateTime(timezone=True), nullable=True)
     last_status = Column(Text, nullable=True)
     run_count = Column(Integer, nullable=False, default=0)
+    #: Made from one reply the person sent: what it writes is saved as a
+    #: Gmail draft (teach.py, migration 082).
+    drafts_reply = Column(Boolean, nullable=False, default=False)
 
 
 class AutomationRun(Base):

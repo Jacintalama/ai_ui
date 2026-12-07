@@ -157,3 +157,12 @@ test event now. Five hooks per person. The URL must be public, like an
 automation's callback.
 
 In n8n: a Webhook node, then an IF on `{{$json.event}}`.
+
+## Teach Me: from one reply you sent (2026-12-07)
+
+"Answer price questions the way I answered Ana." In the main chat this finds
+that reply in your Sent mail and makes an email automation from it. Each
+similar email then gets a reply written the same way, saved as a **draft** in
+your Gmail. It never sends: the service saves the draft itself and the agent
+has no tools on that turn, whatever your approval setting is. An email that
+needs no answer is left alone. Code: `mcp-servers/tasks/teach.py`.

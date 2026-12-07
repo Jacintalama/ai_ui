@@ -4,6 +4,8 @@ Split out of agent_runner because it is the part with teeth: agent_runner
 decides what to say, this decides what actually happens to someone's mail.
 """
 import inspect
+import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -992,6 +994,24 @@ def _name_and_params(tool_call) -> tuple[str, dict]:
         return "", {}
 
 
+_no_tools: contextvars.ContextVar[bool] = contextvars.ContextVar("no_tools", default=False)
+
+
+@contextlib.contextmanager
+def no_tools():
+    """Nothing can be run inside this, whatever a model asks for. An empty
+    tool list is not that: it reaches the lookup below as "unscoped"."""
+    held = _no_tools.set(True)
+    try:
+        yield
+    finally:
+        _no_tools.reset(held)
+
+
+def tools_barred() -> bool:
+    return _no_tools.get()
+
+
 async def execute_tool_call(
     tool_call: dict, user_email: str,
     allowed_native_tools: list[str] | None = None,
@@ -1055,6 +1075,8 @@ async def _execute_tool_call_inner(
     # caller that passed one gets its own object mutated; a caller that did not
     # gets a throwaway, and both paths run exactly the same code.
     outcome = outcome if outcome is not None else ToolOutcome()
+    if tools_barred():
+        return outcome.refused("There are no tools for this. Nothing was run.")
     # Shape checks before anything is read off these, and note that they sit
     # OUTSIDE the try below. `(tool_call or {})` only substitutes for a FALSY
     # value, so a truthy non-mapping (a bare string, an int, a list) used to
