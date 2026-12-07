@@ -431,19 +431,30 @@ async def _run_scheduled_task(sched: Schedule) -> tuple[str, str, dict]:
     return ("failed", NO_AGENT, {})
 
 
+#: Longer than the bot's own 30 seconds for Discord, with room for a video it
+#: fetches first: giving up sooner would send a slow message a second time.
+DELIVER_TIMEOUT_SECONDS = 90.0
+
+#: How long after a lost answer the second and last try is made.
+DELIVER_RETRY_SECONDS = 60
+
+
 async def _deliver_result(
     channel_id: str, platform: str, schedule_name: str, status: str, result: str,
     schedule_id: str = "", extras: dict | None = None,
-) -> None:
+) -> bool | None:
     """POST a finished run's result to the webhook-handler, which posts it into
     the user's Discord thread. Best-effort — never raises into the tick loop.
-    Requires WEBHOOK_HANDLER_URL + INTERNAL_CALLBACK_SECRET in the env."""
+    Requires WEBHOOK_HANDLER_URL + INTERNAL_CALLBACK_SECRET in the env.
+
+    True when it arrived, False when it did not, None when there is nowhere
+    to send it (2026-12-07)."""
     base = os.environ.get("WEBHOOK_HANDLER_URL", "")
     secret = os.environ.get("INTERNAL_CALLBACK_SECRET", "")
     if not base or not secret or not channel_id:
-        return
+        return None
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=DELIVER_TIMEOUT_SECONDS) as client:
             response = await client.post(
                 f"{base.rstrip('/')}/internal/schedule-result",
                 headers={"X-Internal-Secret": secret},
@@ -464,8 +475,58 @@ async def _deliver_result(
                     response.status_code,
                     scrub(getattr(response, "text", ""))[:500],
                 )
+                return False
+            return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("schedule delivery failed (%s): %s", channel_id, scrub(str(exc)))
+        return False
+
+
+#: The second tries still waiting. asyncio keeps only a weak reference to a
+#: task, so one nobody holds can be collected before its minute is up.
+_RETRIES: set = set()
+
+#: Seam: the wait before the second try.
+_retry_sleep = asyncio.sleep
+
+
+async def _mark_delivered(run_id: str, delivered: bool) -> None:
+    """Keep on the run whether its answer arrived. Never raises."""
+    try:
+        async with session() as s:
+            await s.execute(
+                text("UPDATE tasks.schedule_run SET delivered = :d "
+                     "WHERE id = CAST(:id AS UUID)"),
+                {"d": delivered, "id": run_id})
+            await s.commit()
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not record the delivery of run %s", run_id,
+                       exc_info=True)
+
+
+async def _deliver_and_record(run_id: str, *args, **kwargs) -> None:
+    """Deliver a run's answer, keep whether it arrived, and try a lost one
+    once more in a minute (2026-12-07).
+
+    The second try runs on its own, so the run ends now and Run now works
+    meanwhile. The run is marked before it, so a restart inside that minute
+    leaves it saying the answer did not arrive.
+    """
+    arrived = await _deliver_result(*args, **kwargs)
+    if arrived is None:
+        return
+    await _mark_delivered(run_id, arrived)
+    if arrived:
+        return
+
+    async def again() -> None:
+        await _retry_sleep(DELIVER_RETRY_SECONDS)
+        if await _deliver_result(*args, **kwargs):
+            await _mark_delivered(run_id, True)
+
+    task = asyncio.create_task(again())
+    _RETRIES.add(task)
+    task.add_done_callback(_RETRIES.discard)
 
 
 #: Longest run output kept on the row. Agent output is unbounded; a card and a
@@ -539,8 +600,8 @@ async def _finalize_run(sched: Schedule) -> None:
         # the output the person will open (cron_email, migration 074).
         if getattr(sched, "email_me", False) is True:
             result = await _email_answer(sched, status, result)
-        await _keep_run(sched, status, result, started_at, quiet=quiet,
-                        used=used, refused=refused)
+        run_id = await _keep_run(sched, status, result, started_at,
+                                 quiet=quiet, used=used, refused=refused)
         # Said once, on the second refused run in a row, under the Discord
         # or Slack delivery (the email, if any, already went above).
         fix_note = ""
@@ -565,10 +626,10 @@ async def _finalize_run(sched: Schedule) -> None:
         delivery_channel = getattr(sched, "delivery_channel_id", None)
         if delivery_channel:
             platform = getattr(sched, "delivery_platform", "discord") or "discord"
-            await _deliver_result(delivery_channel, platform, sched.name, status,
-                                  with_note(with_used_line(result, used),
-                                            fix_note), str(sched.id),
-                                  extras=extras)
+            await _deliver_and_record(
+                run_id, delivery_channel, platform, sched.name, status,
+                with_note(with_used_line(result, used), fix_note),
+                str(sched.id), extras=extras)
     except Exception as exc:  # noqa: BLE001
         logger.error("schedule run %s failed: %s", sched.id, scrub(str(exc)), exc_info=True)
         # The row somebody will actually go looking for. Before this, a
@@ -694,21 +755,25 @@ def run_row(sched, status: str, result, started_at, finished_at,
 
 async def _keep_run(sched, status: str, result, started_at,
                     quiet: bool = False, used: str = "",
-                    refused=None) -> None:
-    """Record one finished run, and never let that fail the run.
+                    refused=None) -> str:
+    """Record one finished run, and never let that fail the run. Returns the
+    run's id, so what happens to its answer can be kept on it.
 
     Same rule as `agent_activity.start_run`, which returns None rather
     than raising: the run is the thing that matters, this is not. A
     history table that is missing, locked or full must not turn a
     schedule that worked into a schedule that failed.
     """
+    run_id = str(_uuid.uuid4())
     try:
-        await _record_run(run_row(sched, status, result, started_at,
-                                  datetime.now(timezone.utc), quiet=quiet,
-                                  used=used, refused=refused))
+        await _record_run(dict(run_row(sched, status, result, started_at,
+                                       datetime.now(timezone.utc), quiet=quiet,
+                                       used=used, refused=refused),
+                               id=run_id))
     except Exception:                                       # noqa: BLE001
         logger.warning("could not record the run of schedule %s",
                        getattr(sched, "id", "?"), exc_info=True)
+    return run_id
 
 
 async def _record_run(values: dict) -> None:
@@ -722,7 +787,7 @@ async def _record_run(values: dict) -> None:
             text("INSERT INTO tasks.schedule_run "
                  "(id, schedule_id, user_email, started_at, finished_at, "
                  " status, result, unread, used, refused) "
-                 "VALUES (gen_random_uuid(), CAST(:schedule_id AS UUID), "
+                 "VALUES (CAST(:id AS UUID), CAST(:schedule_id AS UUID), "
                  " :user_email, :started_at, :finished_at, :status, "
                  " :result, :unread, :used, :refused)"),
             {**values, "unread": bool(values.get("unread", True)),
@@ -758,7 +823,10 @@ def shape_run(row) -> dict:
             # existed and for a run that used nothing.
             "used": _get("used") or "",
             # The tools it was refused (2026-12-02), for the card's fix.
-            "refused": [t for t in str(_get("refused") or "").split(",") if t]}
+            "refused": [t for t in str(_get("refused") or "").split(",") if t],
+            # Whether the answer reached Discord or Slack (2026-12-07); None
+            # when there was nowhere to send it, or it was not kept yet.
+            "delivered": _get("delivered")}
 
 
 async def recent_runs(schedule_id, limit: int = RUN_HISTORY_SHOWN) -> list:
@@ -770,7 +838,8 @@ async def recent_runs(schedule_id, limit: int = RUN_HISTORY_SHOWN) -> list:
     try:
         async with session() as s:
             rows = await s.execute(
-                text("SELECT started_at, finished_at, status, result, used, refused "
+                text("SELECT started_at, finished_at, status, result, used, refused, "
+                     "       delivered "
                      "FROM tasks.schedule_run "
                      "WHERE schedule_id = CAST(:sid AS UUID) "
                      "ORDER BY started_at DESC LIMIT :n"),
@@ -811,7 +880,13 @@ def run_mark(run: dict) -> dict:
             "status": run.get("status"),
             "ok": bool(run.get("ok")),
             "seconds": run.get("seconds"),
-            "reason": None}
+            "reason": None,
+            # Drawn by the card: the apps it used, what it was refused, and
+            # whether its answer arrived. The first two were kept on the run
+            # and dropped here until 2026-12-07, so neither ever showed.
+            "used": run.get("used") or "",
+            "refused": list(run.get("refused") or []),
+            "delivered": run.get("delivered")}
     if not mark["ok"]:
         reason = (run.get("result") or "").strip()
         if len(reason) > RUN_REASON_CHARS:
@@ -874,9 +949,9 @@ async def runs_for_schedules(ids, limit: int = RUN_HISTORY_SHOWN) -> dict:
         async with session() as s:
             rows = await s.execute(
                 text("SELECT schedule_id, started_at, finished_at, status, "
-                     "       result "
+                     "       result, used, refused, delivered "
                      "FROM (SELECT schedule_id, started_at, finished_at, "
-                     "             status, result, "
+                     "             status, result, used, refused, delivered, "
                      "             ROW_NUMBER() OVER ("
                      "               PARTITION BY schedule_id "
                      "               ORDER BY started_at DESC) AS n "
