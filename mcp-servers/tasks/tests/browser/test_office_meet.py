@@ -226,6 +226,104 @@ def test_a_blocked_camera_says_so_and_stays_off(office):
     assert office.locator("dialog.meet .meet-camera").get_attribute("aria-pressed") == "false"
 
 
+def test_a_camera_unplugged_mid_meeting_turns_camera_off_and_says_so(office):
+    """Unplugged, or permission taken away in the browser's settings: the
+    track ends. Before, Camera stayed on and every message carried the last
+    frame it ever got, frozen (review of PR #322)."""
+    _meet(office)
+    office.locator("dialog.meet .meet-camera").click()
+    office.wait_for_function("() => { const v = document.querySelector('dialog.meet video');"
+                             " return v && v.readyState >= 2 && v.videoWidth > 0; }")
+    office.evaluate("() => document.querySelector('dialog.meet video').srcObject"
+                    ".getVideoTracks()[0].dispatchEvent(new Event('ended'))")
+    line = office.locator("dialog.meet .meet-line")
+    line.wait_for(state="visible")
+    assert "camera stopped" in line.inner_text().lower()
+    assert office.locator("dialog.meet .meet-camera").get_attribute("aria-pressed") == "false"
+    assert office.evaluate("() => document.querySelector('dialog.meet video').hidden") is True
+    office.locator("dialog.meet .meet-chatbtn").click()
+    box = office.locator("#cw-team .ap-composer input[name=message]")
+    box.fill("can you see me")
+    box.press("Enter")
+    office.wait_for_timeout(400)
+    assert b"camera.jpg" not in office.posts[-1]
+    # Pressing Camera again asks the browser again.
+    office.locator("dialog.meet .meet-camera").click()
+    office.wait_for_function("() => window.__gum === 2")
+    assert office.errors == [], office.errors
+
+
+def _ask(pg, ask_id, who="Ada"):
+    html = talk.render.approval_bubble(who, ask_id, [
+        {"function": {"name": "send_email", "arguments": '{"to": "team"}'}}])
+    pg.evaluate("h => document.querySelector('#agent-thread').insertAdjacentHTML('beforeend', h)",
+                html)
+
+
+def test_an_approval_asked_in_a_meeting_opens_chat_once(office):
+    """A voice meeting starts with Chat closed, and the Yes and No are only
+    there: the agent said it was waiting, and nothing on screen showed
+    where to answer (review of PR #322)."""
+    _meet(office)
+    chat = office.locator("dialog.meet .meet-chat")
+    assert chat.is_hidden()
+    _ask(office, "q1")
+    chat.wait_for(state="visible")
+    assert office.locator("dialog.meet .meet-chatbtn").get_attribute("aria-pressed") == "true"
+    assert "Ada is asking before acting" in office.locator("dialog.meet .meet-line").inner_text()
+    assert office.locator("#await-q1 button", has_text="Yes").is_visible()
+    # Closed again by the person: the same question does not reopen it...
+    office.locator("dialog.meet .meet-chatbtn").click()
+    office.evaluate("() => document.querySelector('#await-q1 .atext').append(' ')")
+    office.wait_for_timeout(300)
+    assert chat.is_hidden()
+    # ...a new one does.
+    _ask(office, "q2", who="Mia")
+    chat.wait_for(state="visible")
+    assert "Mia is asking before acting" in office.locator("dialog.meet .meet-line").inner_text()
+    # Both answered: the line goes.
+    office.evaluate("() => document.querySelectorAll('.am.agent.awaiting').forEach(r => r.remove())")
+    office.locator("dialog.meet .meet-line").wait_for(state="hidden")
+    assert office.errors == [], office.errors
+
+
+def test_an_approval_waiting_from_before_opens_chat_with_the_meeting(office):
+    _ask(office, "q0")
+    _meet(office)
+    office.locator("dialog.meet .meet-chat").wait_for(state="visible")
+    assert office.errors == [], office.errors
+
+
+def test_captions_are_not_rewritten_when_nothing_new_was_said(office):
+    """The captions are a live region: every rewrite can be read out again
+    by a screen reader. The thread changes all the time while a round runs
+    (working lines, times, grouping), and each change rewrote the same
+    words (review of PR #322)."""
+    _meet(office)
+    # Mic off: the stand-in recogniser ends at once on abort, and a typed
+    # message's abort would empty the box before it is sent (Chrome ends
+    # it later, after the send).
+    office.locator("dialog.meet .meet-mic").click()
+    office.locator("dialog.meet .meet-chatbtn").click()
+    box = office.locator("#cw-team .ap-composer input[name=message]")
+    box.fill("hello team")
+    box.press("Enter")
+    office.wait_for_function("() => document.querySelector('dialog.meet .meet-captions')"
+                             ".textContent.includes('hello team')")
+    office.wait_for_timeout(300)
+    office.evaluate("""() => { window.__writes = 0;
+      const c = document.querySelector('dialog.meet .meet-captions');
+      new MutationObserver(() => { if (c.getAttribute('aria-live') !== 'off') window.__writes++; })
+        .observe(c, { childList: true, subtree: true, characterData: true }); }""")
+    for i in range(10):
+        office.evaluate("i => { const t = document.querySelector('#agent-thread');"
+                        " const n = document.createElement('div'); n.className = 'awork';"
+                        " n.textContent = 'Ada is working ' + i; t.appendChild(n); n.remove(); }", i)
+    office.wait_for_timeout(300)
+    assert office.evaluate("() => window.__writes") == 0
+    assert "hello team" in office.locator("dialog.meet .meet-captions").inner_text()
+
+
 def test_without_speech_recognition_there_is_no_mic(browser, monkeypatch):
     no_ears = talk.FAKE_SPEECH.replace(
         "window.SpeechRecognition = FakeRecognition;", "").replace(

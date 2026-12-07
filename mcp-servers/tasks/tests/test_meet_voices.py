@@ -170,6 +170,37 @@ async def test_a_piper_that_hangs_is_stopped_and_fails(monkeypatch, tmp_path):
         await meet_voice._run_piper("model.onnx", "hello")
 
 
+async def test_a_cancelled_reading_stops_piper(monkeypatch):
+    """The page gave up (End meeting, or the 40 s wait): the request is
+    cancelled, and Piper must not go on reading for nobody. Before, only the
+    timeout killed it, so a cancelled reading held the one Piper slot and
+    its memory until it finished by itself."""
+    import sys
+    started = []
+    real = asyncio.create_subprocess_exec
+
+    async def spy(*args, **kwargs):
+        proc = await real(*args, **kwargs)
+        started.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    monkeypatch.setattr(meet_voice, "PIPER_BIN", sys.executable)
+    monkeypatch.setattr(meet_voice, "_piper_args",
+                        lambda model, out: ["-c", "import time; time.sleep(30)"])
+    job = asyncio.ensure_future(meet_voice._run_piper("model.onnx", "hello"))
+    for _ in range(100):
+        if started:
+            break
+        await asyncio.sleep(0.05)
+    assert started, "piper never started"
+    await asyncio.sleep(0.2)
+    job.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+    assert started[0].returncode is not None, "piper is still running"
+
+
 # --- the voices load, and readings are bounded (final review, 2026-12-03) -----
 
 def test_the_voice_files_are_pinned_to_a_release_piper_can_read():
