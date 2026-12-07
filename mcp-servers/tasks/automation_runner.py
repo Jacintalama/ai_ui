@@ -22,6 +22,7 @@ import agent_approvals
 import agent_events
 import automations
 import events_out
+import teach
 from routes_agent_turn import _run_turn
 from routes_automation import _slots
 
@@ -142,9 +143,39 @@ async def record_skipped(automation: dict, skipped: int, cap: int) -> None:
         "none")
 
 
+async def _fire_draft(automation: dict, payload, agent_name: str) -> dict:
+    """One email, for an automation made from a reply (teach.py). An email
+    that needs no answer is written down and said to nobody. Never raises."""
+    email = automation["user_email"]
+    try:
+        async with _slots:
+            shown, problem, tell = await teach.draft(automation, payload, _run_turn_seam)
+    except teach.NotConnected:
+        shown, problem, tell = "", teach.NOT_CONNECTED, True
+    except Exception:                                       # noqa: BLE001
+        logger.warning("automation %s: the draft failed", automation.get("id"),
+                       exc_info=True)
+        shown, problem, tell = "", teach.NOT_WRITTEN, True
+    status = STATUS_FAILED if problem else STATUS_DONE
+    said = shown or problem
+    delivered = await deliver(automation, agent_name or automation["agent_id"],
+                              status, said) if tell else "none"
+    await automations.record_run(email, automation["id"], status,
+                                 automations.trigger_summary(payload), said, delivered)
+    events_out.emit(email, "automation.finished", {
+        "automation_id": str(automation["id"]), "name": automation.get("name", ""),
+        "agent_id": automation["agent_id"], "agent_name": agent_name or automation["agent_id"],
+        "status": status, "trigger": automations.trigger_summary(payload),
+        "answer": shown, "notes": [problem] if problem else [], "delivered": delivered})
+    return {"status": status, "answer": shown, "notes": [problem] if problem else [],
+            "delivered": delivered}
+
+
 async def fire(automation: dict, payload, agent_name: str = "") -> dict:
     """Run the automation on what was posted. Returns
     {"status", "answer", "notes", "delivered"}. Never raises."""
+    if automation.get("drafts_reply"):
+        return await _fire_draft(automation, payload, agent_name)
     email = automation["user_email"]
     message = automations.message_for(automation["instructions"], payload)
     summary = automations.trigger_summary(payload)

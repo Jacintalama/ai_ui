@@ -114,6 +114,17 @@ def match_agents(text: str, agents) -> list[dict]:
 
 
 #: Words that open a rule. Only a hint: Jev is asked before it counts.
+#: Teach Me (teach.py): copy a reply they sent, from now on.
+_TEACH_CUE = re.compile(
+    r"\b(?:(?:the (?:same )?way|just like|same as|like) (?:i|i've|i have) "
+    r"(?:just )?(?:answered|replied|responded)|learn from (?:my|the) (?:reply|answer|response))\b",
+    re.IGNORECASE)
+
+
+def wants_teaching(text) -> bool:
+    return bool(_TEACH_CUE.search(str(text or "").replace(chr(8217), "'")))
+
+
 _RULE_CUE = re.compile(r"\b(when|whenever|(?:every|each|any) ?time|automations?)\b",
                        re.IGNORECASE)
 

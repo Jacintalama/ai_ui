@@ -2,6 +2,7 @@
 
     GET    /api/tasks/automations              this person's rules, with runs
     POST   /api/tasks/automations              make one
+    POST   /api/tasks/automations/teach        make one from a reply they sent
     PATCH  /api/tasks/automations/{id}         rename, pause, change
     DELETE /api/tasks/automations/{id}
     POST   /api/tasks/automations/{id}/run     run it now, on a test payload
@@ -25,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import automations
+import teach
 from auth import CurrentUser, current_user
 from routes_agent_turn import _agents_for
 from routes_automation import find_agent
@@ -184,6 +186,67 @@ async def create_automation(body: AutomationIn,
             detail=f"You have {automations.MAX_PER_PERSON} automations, which is "
                    "the limit. Delete one to make another.")
     return _shown(row, agents)
+
+
+class TeachIn(BaseModel):
+    #: What the person answered, in their words: "price questions".
+    about: str = Field(default="", max_length=200)
+    #: Who they answered, a name or an address.
+    who: str = Field(default="", max_length=200)
+    #: A Gmail search for the emails to answer from now on.
+    watch: str = Field(default="", max_length=300)
+    agent: str = Field(default="", max_length=200)
+    name: str = Field(default="", max_length=200)
+
+
+@router.post("/automations/teach")
+async def teach_automation(body: TeachIn,
+                           user: CurrentUser = Depends(current_user)) -> dict:
+    """An email automation that answers the way they answered once. It saves
+    drafts and cannot send (teach.py)."""
+    query = teach.watch_query(body.watch)
+    if not query:
+        raise HTTPException(status_code=422, detail=(
+            "Say which emails it should answer: who they are from, or words in them."))
+    if not (body.about.strip() or body.who.strip()):
+        raise HTTPException(status_code=422, detail=teach.NO_EXAMPLE)
+    agents = await _agents_seam(user.email)
+    if body.agent.strip():
+        agent = await _agent_for(user.email, body.agent, agents)
+    elif agents:
+        agent = agents[0]
+    else:
+        raise HTTPException(status_code=409, detail="Make an agent first, then ask me again.")
+    try:
+        # Under the chat tool's own 30 seconds: past that it would say it
+        # failed about an automation that was then made.
+        example = await asyncio.wait_for(
+            teach.find_example(user.email, body.who, body.about), 22)
+    except teach.NotConnected:
+        raise HTTPException(status_code=409, detail=teach.NOT_CONNECTED)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not look for a reply to learn from", exc_info=True)
+        raise HTTPException(status_code=502, detail="Could not read your Gmail just now.")
+    if example is None:
+        raise HTTPException(status_code=404, detail=teach.NO_EXAMPLE)
+    what = " ".join((body.about or body.who).split())
+    name = body.name.strip() or ("Answer " + what)
+    told = teach.instructions(body.about, example)
+    problem = automations.problem_with(name, told, automations.DELIVER_CHAT,
+                                       automations.TRIGGER_EMAIL, query)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    try:
+        row = await automations.create(user.email, name, agent["id"], told,
+                                       automations.DELIVER_CHAT,
+                                       automations.TRIGGER_EMAIL, query,
+                                       drafts_reply=True)
+    except automations.TooMany:
+        raise HTTPException(
+            status_code=409,
+            detail=f"You have {automations.MAX_PER_PERSON} automations, which is "
+                   "the limit. Delete one to make another.")
+    return dict(_shown(row, agents), example=example)
 
 
 #: Boards shown in the picker, and lists shown under each. A person with

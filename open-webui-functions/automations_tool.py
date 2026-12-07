@@ -1,7 +1,7 @@
 """
 title: Automations
 author: Ralph Benitez
-version: 1.1.0
+version: 1.2.0
 description: Set up rules from the chat: when an email arrives, a Trello card lands on a list, or something posts to a rule's URL, one of your agents does what you said and the answer goes where you chose. List, pause, resume, run or delete your rules.
 requirements: httpx
 """
@@ -236,6 +236,41 @@ class Tools:
                        "Put the URL where the thing happens: a form, Zapier, n8n, a GitHub "
                        "webhook or a phone shortcut. %s" % (
                            answer, data.get("hook_url", ""), acts))
+
+    async def create_automation_from_my_reply(self, about: str, watch: str, who: str = "",
+                                              agent: str = "", name: str = "",
+                                              __user__: dict = {}) -> str:
+        """Learn from ONE email this person already answered, and answer
+        similar emails the same way from now on. Use this when they say
+        "answer price questions the way I answered Ana", "reply like I did
+        to Bo", "do this every time" about a reply they sent, or "learn from
+        my reply". It finds their reply itself; do not ask them to paste it.
+        Each new reply is saved as a draft in their Gmail and never sent.
+        `about` is what those emails ask, in a few plain words ("price
+        questions"). `who` is the person they answered, a name or address,
+        "" if they did not say. `watch` is a Gmail search for the emails to
+        answer from now on, written from their words: (price OR cost OR
+        "how much") for price questions, from:@acme.com for one company. No
+        dates in it. `agent` is which of their agents writes the replies,
+        "" if they did not say. `name` is a short name for it."""
+        email = self._email(__user__)
+        if not email:
+            return "I do not know who is asking, so I cannot make an automation."
+        ok, data = await self._call("POST", "/api/tasks/automations/teach", email, {
+            "about": (about or "").strip(), "watch": (watch or "").strip(),
+            "who": (who or "").strip(), "agent": (agent or "").strip(),
+            "name": (name or "").strip()})
+        if not ok:
+            return "Nothing was made: " + data
+        example = data.get("example") or {}
+        return ("Learned it, and made the automation %s. It learned from the reply to %s "
+                "about %s, which began: %s. From now on %s writes a reply like that to "
+                "similar emails, and saves it as a draft in Gmail for them to check. It "
+                "never sends. Tell them which reply it learned from, so they can say if "
+                "it was the wrong one." % (
+                    data.get("name"), example.get("to"), example.get("subject") or "(no subject)",
+                    " ".join(str(example.get("said") or "").split())[:200],
+                    data.get("agent_name")))
 
     async def _set_enabled(self, name: str, enabled: bool, __user__: dict) -> str:
         email = self._email(__user__)
