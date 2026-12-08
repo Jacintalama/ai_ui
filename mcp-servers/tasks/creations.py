@@ -28,7 +28,8 @@ TIMEOUT_S = float(os.environ.get("CREATION_TIMEOUT_S", "300"))
 MAX_PER_PERSON = 100
 #: Each one is a paid model call.
 MAX_PER_DAY = int(os.environ.get("CREATION_MAX_PER_DAY", "30"))
-MAX_DATA = 64_000
+#: A hand-edited doc or sheet is kept whole, for each version it was edited in.
+MAX_DATA = 400_000
 MAX_ASK = 8000
 
 MAKING, READY, FAILED = "making", "ready", "failed"
@@ -128,7 +129,7 @@ async def _check_today(email: str) -> None:
 
 
 async def start(email: str, kind: str, title: str, ask: str) -> dict:
-    """A new one. Returns {"id", "version", "title", "kind"}."""
+    """A new one; with nothing asked for, an empty one to type in. Returns {"id", "version", "title", "kind"}."""
     await _check_today(email)
     total = await _run("SELECT count(*) AS n FROM tasks.creation WHERE user_email = :e",
                        {"e": email})
@@ -136,15 +137,18 @@ async def start(email: str, kind: str, title: str, ask: str) -> dict:
         raise Refused("You have %d creations, which is the limit. Delete one in "
                       "Creations to make another." % MAX_PER_PERSON)
     kind = kind if kind in page.KINDS else page.PAGE
+    html = "" if ask else page.blank(kind)
     title = " ".join(title.split())[:80] or "Untitled"
     cid = str(uuid.uuid4())
     # One statement, so a creation never exists without its first version.
     await _run("WITH made AS (INSERT INTO tasks.creation (id, user_email, title, kind) "
                "VALUES (CAST(:i AS uuid), :e, :t, :k) RETURNING id) "
-               "INSERT INTO tasks.creation_version (creation_id, n, ask) "
-               "SELECT id, 1, :a FROM made",
-               {"i": cid, "e": email, "t": title, "k": kind, "a": ask})
-    _spawn(make(cid, 1, kind, ask, ""))
+               "INSERT INTO tasks.creation_version (creation_id, n, ask, html, status) "
+               "SELECT id, 1, :a, :h, :s FROM made",
+               {"i": cid, "e": email, "t": title, "k": kind, "a": ask, "h": html,
+                "s": READY if html else MAKING})
+    if not html:
+        _spawn(make(cid, 1, kind, ask, ""))
     return {"id": cid, "version": 1, "title": title, "kind": kind}
 
 
@@ -154,7 +158,9 @@ async def change(email: str, row: dict, ask: str) -> dict:
     got = await versions(row["id"])
     if got and got[0]["status"] == MAKING:
         raise Refused("It is still being made. Ask again when it is done.")
-    current = await html_of(row["id"], row["live_version"])
+    full = await get(email, row["id"]) or row
+    current = page.with_edits(row["kind"], await html_of(row["id"], row["live_version"]),
+                              row["live_version"], full.get("data"))
     n = (got[0]["n"] if got else 0) + 1
     await _run("INSERT INTO tasks.creation_version (creation_id, n, ask) "
                "VALUES (CAST(:i AS uuid), :n, :a)", {"i": row["id"], "n": n, "a": ask})

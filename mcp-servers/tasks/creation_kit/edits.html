@@ -1,0 +1,27 @@
+<style>
+html,body{margin:0;height:100%;background:#fff;color:#1b1b1f;font:15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif}
+body{display:flex;flex-direction:column}
+.aiui-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid #dcdce2;background:#f6f6f8}
+.aiui-tools button,.aiui-tools select,.aiui-tools input{font:inherit;font-size:13px;color:inherit;min-height:32px;min-width:32px;padding:0 10px;border:1px solid transparent;border-radius:6px;background:transparent}
+.aiui-tools button{cursor:pointer}
+.aiui-tools button:hover,.aiui-tools select:hover{background:#e7e7ec}
+.aiui-tools button[aria-pressed=true]{background:#1b1b1f;color:#fff}
+.aiui-tools :focus-visible{outline:2px solid #2d5bd7;outline-offset:-1px}
+</style><script>
+// What was typed into this version. Kept by our page, through localStorage.
+function aiuiTyped(){return localStorage.getItem(AIUI_KEY)}
+function aiuiKeep(text){
+  localStorage.setItem(AIUI_KEY,text);
+  // Only so much is kept: the oldest versions' typing goes first.
+  var mine=[],size=0;
+  for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);
+    if(k.indexOf("aiui-edit:")===0){mine.push(k);size+=localStorage.getItem(k).length}}
+  mine.sort(function(a,b){return a.split(":")[1]-b.split(":")[1]});
+  while(size>150000&&mine.length&&mine[0]!==AIUI_KEY){var old=mine.shift();
+    size-=localStorage.getItem(old).length;localStorage.removeItem(old)}
+}
+function aiuiData(){
+  try{var t=aiuiTyped();if(t!==null)return JSON.parse(t)}catch(e){}
+  return JSON.parse(document.getElementById("aiui-data").textContent);
+}
+</script>

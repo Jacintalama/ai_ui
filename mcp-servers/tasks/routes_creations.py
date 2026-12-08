@@ -24,7 +24,7 @@ NO_SUCH = "There is no creation like that."
 
 
 class MakeIn(BaseModel):
-    what: str = Field(min_length=1, max_length=creations.MAX_ASK)
+    what: str = Field(default="", max_length=creations.MAX_ASK)
     kind: str = Field(default=page.PAGE, max_length=20)
     title: str = Field(default="", max_length=200)
 
@@ -56,9 +56,11 @@ async def list_mine(user: CurrentUser = Depends(current_user)) -> dict:
 
 @router.post("")
 async def make_one(body: MakeIn, user: CurrentUser = Depends(current_user)) -> dict:
+    kind, what = body.kind.strip().lower(), body.what.strip()
+    if not what and kind not in page.EDITED:
+        raise HTTPException(status_code=422, detail="Say what to make.")
     try:
-        return await creations.start(user.email, body.kind.strip().lower(),
-                                     body.title, body.what)
+        return await creations.start(user.email, kind, body.title, what)
     except creations.Refused as no:
         raise HTTPException(status_code=409, detail=str(no))
 
@@ -89,7 +91,7 @@ async def read_one(cid: str, v: int = 0,
     failed = this["status"] == creations.FAILED
     html = ""
     if this["status"] == creations.READY:
-        html = page.wrap(row["kind"], await creations.html_of(cid, n), row["data"])
+        html = page.wrap(row["kind"], await creations.html_of(cid, n), row["data"], n)
     return {"id": row["id"], "title": row["title"], "kind": row["kind"],
             "version": n, "live_version": row["live_version"],
             "status": this["status"],

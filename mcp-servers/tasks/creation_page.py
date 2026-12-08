@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import pathlib
 import re
 
 import light_build
 
 SLIDES, PAGE = "slides", "page"
-KINDS = (SLIDES, PAGE)
+DOC, SHEET, DESIGN, DATA, BOARD = "doc", "sheet", "design", "data", "whiteboard"
+KINDS = (SLIDES, PAGE, DOC, SHEET, DESIGN, DATA, BOARD)
+#: Edited by hand in our own editor (creation_kit/), so these can start empty.
+#: The editor shows only the content: whatever else the model wrote is dropped.
+EDITED = (DOC, SHEET, BOARD)
 
 MAX_HTML = 300_000
 
@@ -57,10 +62,59 @@ chart, quiz or report).
   does in sight without scrolling where that is possible.
 """
 
+_DESIGN = """This is a DESIGN: a poster, flyer, card, logo, banner or a mockup of a
+screen. Make one finished composition with a strong point of view, drawn in
+HTML, CSS and inline SVG, that looks like a designer made it. It must look
+right about 1280 pixels wide and on a phone.
+"""
+
+_DATA = """This is a page that SHOWS DATA: a dashboard, report or chart.
+
+- Lead with the one thing the numbers say, then the charts.
+- Draw charts in inline SVG from the numbers you were given. Label the axes
+  and the values directly. Pick the chart that fits: a line over time, bars to
+  compare, never a pie with more than four parts.
+- Check every total and percentage against the numbers.
+"""
+
+_DOC = """This is a written DOCUMENT. Our editor styles it, so write only this:
+<!doctype html><html><head><title>Its name</title></head><body>
+<article class="doc"> ... </article></body></html>
+Inside: h1 (once, first), h2, h3, p, ul, ol, li, table, blockquote, strong, em.
+No style, class, script or SVG. Write it in full, ready to send.
+"""
+
+_SHEET = """This is a SPREADSHEET. Our editor draws it, so write only this:
+<!doctype html><html><head><title>Its name</title></head><body>
+<script type="application/json" id="aiui-data">{"rows": [["Item", "Cost"], ["Rent", "800"], ["Total", "=SUM(B2:B2)"]]}</script>
+</body></html>
+Valid JSON. Every cell is a string. The first row is the headings. At most 26
+columns and 200 rows. A cell that can be worked out is a formula: + - * / ^,
+brackets, comparisons, A1 and A1:B9 references, and SUM, AVERAGE, MIN, MAX,
+COUNT, COUNTA, ROUND, ABS, IF, SUMIF, COUNTIF. Nothing else is understood.
+"""
+
+_BOARD = """This is a WHITEBOARD, 1600 wide by 900 high. Our editor draws it, so write
+only this:
+<!doctype html><html><head><title>Its name</title></head><body>
+<script type="application/json" id="aiui-data">{"items": [
+{"id": "a", "type": "note", "x": 100, "y": 100, "w": 200, "h": 140, "text": "Idea", "color": "yellow"},
+{"id": "b", "type": "box", "x": 500, "y": 100, "w": 220, "h": 100, "text": "Step", "color": "blue"},
+{"id": "c", "type": "arrow", "from": "a", "to": "b", "color": "gray"}]}</script>
+</body></html>
+Valid JSON. Types: note, box, circle, text (each with x, y, w, h, text) and arrow
+(from and to are ids). Colors: yellow, blue, green, pink, gray. Text is 22
+pixels, so make a shape big enough for its words. Nothing overlaps, everything
+is inside the board, and it is laid out neatly with room between things.
+"""
+
+_KINDS = {SLIDES: _SLIDES, DOC: _DOC, SHEET: _SHEET, DESIGN: _DESIGN, DATA: _DATA,
+          BOARD: _BOARD}
+
 
 def prompt(kind: str, ask: str, current: str = "", complaint: str = "") -> list[dict]:
     """The messages for a new one, or for a change to `current`."""
-    system = _RULES + "\n" + (_SLIDES if kind == SLIDES else _PAGE)
+    system = _RULES + "\n" + _KINDS.get(kind, _PAGE)
     if current:
         said = ("Here is the file as it is now:\n\n%s\n\nChange it like this: %s\n\n"
                 "Keep everything else as it is. Send the whole file."
@@ -87,7 +141,63 @@ def problem(kind: str, html: str) -> str:
         return "it was too large"
     if kind == SLIDES and len(_SLIDE.findall(html)) < 2:
         return 'it had no <section class="slide"> slides'
+    if kind in EDITED and not _content(kind, html):
+        return ('it had no <article class="doc">' if kind == DOC else
+                'it had no valid JSON in <script type="application/json" id="aiui-data">')
     return ""
+
+
+# --- what is edited by hand --------------------------------------------------------
+
+_ARTICLE = re.compile(r"<article\b[^>]*>(.*)</article>", re.I | re.S)
+_JSON = re.compile(r"<script\b[^>]*\bid\s*=\s*[\"']aiui-data[\"'][^>]*>(.*?)</script>", re.I | re.S)
+_LIST_IN = {SHEET: "rows", BOARD: "items"}
+_EMPTY = {DOC: "<h1>Untitled</h1><p><br></p>", SHEET: '{"rows": [[""]]}', BOARD: '{"items": []}'}
+#: Our editor's name for what was typed into version n (creation_kit/edits.js).
+EDIT_KEY = "aiui-edit:%d"
+
+
+def _good_json(kind: str, said: str) -> str:
+    """The same JSON made plain, or "" for what the editor could not open."""
+    key = _LIST_IN[kind]
+    try:
+        rows = json.loads(said)[key]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return ""
+    if not isinstance(rows, list) or not all(
+            isinstance(r, list if kind == SHEET else dict) for r in rows):
+        return ""
+    return _in_script({key: rows})
+
+
+def _content(kind: str, html: str) -> str:
+    """What a doc, sheet or board says, without the page around it, or ""."""
+    if kind == DOC:
+        found = _ARTICLE.search(html or "")
+        return found.group(1).strip() if found else ""
+    found = _JSON.search(html or "")
+    return _good_json(kind, found.group(1)) if found else ""
+
+
+def _page_of(kind: str, title: str, content: str) -> str:
+    inside = ('<article class="doc">%s</article>' if kind == DOC else
+              '<script type="application/json" id="aiui-data">%s</script>') % content
+    return ("<!doctype html><html><head><title>%s</title></head><body>%s</body></html>"
+            % (html_lib.escape(title), inside))
+
+
+def blank(kind: str) -> str:
+    return _page_of(kind, "Untitled", _EMPTY[kind])
+
+
+def with_edits(kind: str, html: str, n: int, data: dict | None) -> str:
+    """Version n as it looks to the person, with what they typed into it."""
+    typed = (data or {}).get(EDIT_KEY % n)
+    if kind not in EDITED or not isinstance(typed, str):
+        return html
+    if kind != DOC:
+        typed = _good_json(kind, typed)
+    return _page_of(kind, title_in(html), typed) if typed else html
 
 
 def title_in(html: str) -> str:
@@ -151,6 +261,14 @@ addEventListener("touchend",function(e){if(x===null)return;var d=e.changedTouche
 if(Math.abs(d)>40)show(at+(d<0?1:-1))});
 show(0)})();</script>"""
 
+_KIT = pathlib.Path(__file__).parent / "creation_kit"
+
+
+def _kit(kind: str) -> str:
+    return (_KIT / "edits.html").read_text(encoding="utf8") + (
+        _KIT / (kind + ".html")).read_text(encoding="utf8")
+
+
 _DOCTYPE = re.compile(r"^\s*<!doctype[^>]*>", re.I)
 
 
@@ -159,11 +277,15 @@ def _in_script(value) -> str:
     return json.dumps(value).replace("<", "\\u003c")
 
 
-def wrap(kind: str, html: str, data: dict | None) -> str:
+def wrap(kind: str, html: str, data: dict | None, n: int = 1) -> str:
     """The document for the frame: ours first, so nothing in it runs before
     the policy does."""
     body = _DOCTYPE.sub("", html or "", count=1)
     front = "<!doctype html>" + _POLICY + _MEMORY % _in_script(data or {})
+    if kind in EDITED:
+        return (front + "<script>var AIUI_KEY=%s</script>" % json.dumps(EDIT_KEY % n)
+                + _page_of(kind, title_in(html), _content(kind, html) or _EMPTY[kind])
+                + _kit(kind))
     if kind != SLIDES:
         return front + body
     low = body.lower()

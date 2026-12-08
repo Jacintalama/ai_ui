@@ -1,7 +1,7 @@
 """
 title: Creations
 author: Ralph Benitez
-version: 1.0.1
+version: 1.1.0
 description: Make a presentation, page, chart or small tool right in the chat, and change it by asking.
 requirements: httpx
 """
@@ -52,18 +52,24 @@ class Tools:
     async def make_creation(self, what: str, kind: str = "page", title: str = "",
                             __user__: dict = {}) -> str:
         """Make something they can see and use right here in the chat: a
-        presentation or slides, a page, report, chart, diagram, calculator,
-        tracker, checklist, form, quiz or game. Use this rather than writing
+        presentation or slides, a document, spreadsheet, whiteboard or diagram,
+        poster or design, chart or dashboard, page, calculator, tracker,
+        checklist, form, quiz or game. Use this rather than writing
         code or an outline in your reply.
         `what` is everything it should be, in full: what they asked for, plus
         any facts, numbers or text from this conversation it needs, because
         whoever makes it sees only this. `kind` is "slides" for a
-        presentation, otherwise "page". `title` is a short name.
+        presentation, "doc" for a written document, "sheet" for a spreadsheet,
+        "whiteboard" for a board, mind map or flow diagram, "design" for a
+        poster, flyer, logo or mockup, "data" for charts or a dashboard,
+        otherwise "page". `title` is a short name.
         Not for a PowerPoint, Word or PDF FILE (that is Documents), and not for
         a website or app with logins or its own address (that is App Builder)."""
         email = self._email(__user__)
         if not email:
             return "I do not know who is asking, so nothing was made."
+        if not (what or "").strip():
+            return "Nothing was made: say what it should be."
         ok, data = await self._call("POST", "", email, {
             "what": (what or "").strip(), "kind": (kind or "page").strip(),
             "title": (title or "").strip()})
@@ -94,5 +100,5 @@ class Tools:
         if not rows:
             return "They have not made anything yet."
         return "Their creations, newest first, all in Creations in the left menu:\n" + "\n".join(
-            "- %s (%s)" % (r.get("title"), "presentation" if r.get("kind") == "slides" else "page")
+            "- %s (%s)" % (r.get("title"), "presentation" if r.get("kind") == "slides" else r.get("kind"))
             for r in rows[:30])

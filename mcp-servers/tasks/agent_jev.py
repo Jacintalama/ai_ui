@@ -560,7 +560,7 @@ TOOL_NOTES = {
                  "reading, writing, or listing the ones they have",
     "excel_creator": "making a spreadsheet or Excel file",
     "creations": "making something to see and use right in the chat: a "
-                 "presentation or slides, a page, chart, calculator, tracker, "
+                 "presentation or slides, a whiteboard, poster, page, chart, calculator, tracker, "
                  "checklist, form, quiz or game; changing one made here, or "
                  "saying what they have made in Creations",
     "executive_dashboard": "a summary dashboard of the person's business "
