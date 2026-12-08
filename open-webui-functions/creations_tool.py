@@ -1,7 +1,7 @@
 """
 title: Creations
 author: Ralph Benitez
-version: 1.0.0
+version: 1.0.1
 description: Make a presentation, page, chart or small tool right in the chat, and change it by asking.
 requirements: httpx
 """
@@ -42,7 +42,7 @@ class Tools:
                        else "Creations could not do that just now.")
 
     def _made(self, data: dict, doing: str) -> str:
-        return ("%s %s. It takes a minute or two and appears under this reply by itself. "
+        return ("%s %s. It takes one to three minutes and appears under this reply by itself. "
                 "Tell them that in one short sentence, and that it is saved in Creations in "
                 "the left menu. Do not describe what is in it, write its code, or give a "
                 "link. Copy this line at the end of your reply, on its own, after a blank "
@@ -71,7 +71,8 @@ class Tools:
 
     async def change_creation(self, change: str, which: str = "", __user__: dict = {}) -> str:
         """Change something made with make_creation: "make it blue", "add a
-        slide about prices", "fix the total". `change` is what to do, in full.
+        slide about prices", "fix the total". Call it ONCE for a message, with everything they asked
+        for in `change`, in full: a second call is refused while it is made.
         `which` is its name or id; leave it "" for the one made or changed
         last, which is what "it" means."""
         email = self._email(__user__)
