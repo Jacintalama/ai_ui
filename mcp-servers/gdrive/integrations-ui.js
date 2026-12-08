@@ -4983,7 +4983,7 @@
   // match of its first 120 characters. Truncating an id silently hands
   // back a different one, which is worse than ignoring a marker nobody
   // should have written.
-  var AIUI_ARTIFACT = /\[aiui-artifact\]: #(app|build|video)\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})(?![A-Za-z0-9._-])/g;
+  var AIUI_ARTIFACT = /\[aiui-artifact\]: #(app|build|video|creation)\/([A-Za-z0-9][A-Za-z0-9._-]{0,119})(?![A-Za-z0-9._-])/g;
 
   //: A video job and a build task are both uuids; an app is a slug.
   var AIUI_UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -7665,6 +7665,46 @@
     return out;
   }
 
+  // Each creation (2026-12-08), in the first reply that declared that
+  // version of it: "<uuid>.<version>", so an old reply keeps its own.
+  var AIUI_CREATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[.][0-9]{1,4}$/;
+
+  function aiuiSavedCreations(chain) {
+    var out = [], seen = {};
+    (chain || []).forEach(function (m) {
+      if (!m || m.role !== 'assistant') return;
+      aiuiArtifactIds(m.content, 'creation').forEach(function (id) {
+        if (seen[id] || !AIUI_CREATION_ID.test(id)) return;
+        seen[id] = true;
+        out.push({ id: id, messageId: m.id });
+      });
+    });
+    return out;
+  }
+
+  // Our own page in a frame, as the build panel is. What was MADE runs in a
+  // second frame inside it, which has no origin and so no token.
+  function aiuiShowCreationInline(chatId, id, messageId) {
+    if (aiuiChatIdFromUrl() !== chatId) return;
+    var box_id = 'aiui-creation-' + id;
+    if (document.getElementById(box_id)) return;
+    var body = aiuiReplyFor(box_id, messageId);
+    if (!body) return;
+    var at = id.split('.');
+    var box = document.createElement('div');
+    box.id = box_id;
+    box.style.cssText = 'margin:.5rem 0 1rem 3.75rem;max-width:46rem;'
+      + 'border:1px solid rgba(127,127,127,.3);border-radius:10px;overflow:hidden;';
+    var frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.setAttribute('allow', 'fullscreen');
+    frame.title = 'Creation';
+    frame.src = '/tasks/static/creations.html?embed=1&id=' + at[0] + '&v=' + at[1];
+    frame.style.cssText = 'display:block;width:100%;height:31.5rem;border:0;background:#0a0a0b;';
+    box.appendChild(frame);
+    aiuiPutInReply(box, body);
+  }
+
   // The reply a panel belongs to: the element, null for "whichever reply is
   // last", or undefined for "not on screen yet, ask again on the next scan".
   // Three scans of waiting, so a row that never appears still gets its
@@ -7779,6 +7819,9 @@
     if (s.chat !== chatId || !s.chain) return;
     s.apps.forEach(function (a) { aiuiShowAppInline(chatId, a.slug, a.messageId); });
     s.videos.forEach(function (v) { aiuiDrawSavedVideo(chatId, v); });
+    (s.creations || []).forEach(function (c) {
+      aiuiShowCreationInline(chatId, c.id, c.messageId);
+    });
   }
 
   function aiuiWatchSavedBuilds(chatId, chain) {
@@ -7803,6 +7846,7 @@
       s.chain = null;
       s.apps = [];
       s.videos = [];
+      s.creations = [];
       s.force = true;
     }
     aiuiDrawSaved(chatId);
@@ -7820,6 +7864,7 @@
       var chain = s.chain;
       s.apps = aiuiSavedApps(chain);
       s.videos = aiuiSavedVideos(chain);
+      s.creations = aiuiSavedCreations(chain);
       aiuiDrawSaved(chatId);
       aiuiWatchVideos(chain, chatId);
       aiuiWatchSavedBuilds(chatId, chain);

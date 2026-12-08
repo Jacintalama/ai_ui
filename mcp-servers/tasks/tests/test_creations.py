@@ -1,0 +1,212 @@
+"""Creations: presentations, pages and small tools made in chat."""
+import asyncio
+import importlib.util
+import pathlib
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import agent_artifacts
+import agent_jev
+import agent_tools
+import creation_page as page
+import creations
+import routes_creations
+
+HERE = pathlib.Path(__file__).parent
+CID = "528f5422-5dea-4c5a-8638-8e919a01109b"
+DECK = ("<!doctype html><html><head><title>Plan &amp; Q1</title></head><body>"
+        "<section class=\"slide\">One</section><section class='slide big'>Two</section>"
+        "</body></html>")
+ME = {"X-User-Email": "ana@example.com"}
+
+
+@pytest.fixture()
+def sql(monkeypatch):
+    """Every statement, and whatever each is set to answer."""
+    ran = []
+
+    async def run(statement, params):
+        ran.append((statement, params))
+        return [{"n": 0}] if "count(*)" in statement else []
+    monkeypatch.setattr(creations, "_run", run)
+    return ran
+
+
+@pytest.fixture()
+def client():
+    app = FastAPI()
+    app.include_router(routes_creations.router, prefix="/api/tasks")
+    return TestClient(app)
+
+
+# --- the page -------------------------------------------------------------------
+
+def test_the_policy_comes_before_anything_the_model_wrote():
+    out = page.wrap(page.PAGE, "<!doctype html><html><script>evil()</script></html>", {})
+    assert out.startswith("<!doctype html><meta http-equiv=\"Content-Security-Policy\"")
+    assert "default-src 'none'" in out and "connect-src 'none'" in out
+    assert out.index("Content-Security-Policy") < out.index("evil()")
+
+
+def test_what_it_remembers_cannot_end_the_script_it_is_in():
+    out = page.wrap(page.PAGE, "<html></html>", {"a": "</script><script>evil()"})
+    assert "</script><script>evil()" not in out
+    assert "\\u003c/script>" in out
+
+
+def test_only_a_presentation_gets_the_player():
+    assert "aiui-deck" in page.wrap(page.SLIDES, DECK, {})
+    assert "aiui-deck" not in page.wrap(page.PAGE, DECK, {})
+
+
+def test_a_presentation_needs_slides():
+    assert page.problem(page.SLIDES, DECK) == ""
+    assert page.problem(page.SLIDES, "<html><p>no</p></html>")
+    assert page.problem(page.PAGE, "")
+    assert page.problem(page.PAGE, "x" * (page.MAX_HTML + 1))
+
+
+def test_a_change_sends_what_is_there_now():
+    said = page.prompt(page.SLIDES, "make it blue", DECK)
+    assert DECK in said[1]["content"] and "make it blue" in said[1]["content"]
+    assert "PRESENTATION" in said[0]["content"]
+    assert "PRESENTATION" not in page.prompt(page.PAGE, "x")[0]["content"]
+
+
+def test_the_title_is_read_from_the_page():
+    assert page.title_in(DECK) == "Plan & Q1"
+
+
+# --- which one they mean ----------------------------------------------------------
+
+ROWS = [{"id": CID, "title": "Q1 plan"},
+        {"id": "11112222-3333-4444-5555-666677778888", "title": "Price calculator"}]
+
+
+@pytest.mark.parametrize("which, at", [("", 0), ("it", 0), ("price", 1), ("PRICE calculator", 1),
+                                       ("#creation/%s.2" % CID, 0), ("nothing", None)])
+def test_which_one(which, at):
+    assert creations.pick(ROWS, which) == (None if at is None else ROWS[at])
+
+
+# --- making -----------------------------------------------------------------------
+
+def _answers(monkeypatch, *texts):
+    asked, left = [], list(texts)
+
+    async def ask(messages):
+        asked.append(messages)
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(creations, "_ask_model", ask)
+    return asked
+
+
+async def test_made_and_shown(monkeypatch, sql):
+    _answers(monkeypatch, DECK)
+    await creations.make(CID, 2, page.SLIDES, "a deck", "")
+    assert "status = 'ready'" in sql[0][0] and sql[0][1]["h"] == DECK
+    assert "live_version = :n" in sql[1][0] and sql[1][1]["n"] == 2
+
+
+async def test_an_unusable_answer_is_asked_for_once_more(monkeypatch, sql):
+    asked = _answers(monkeypatch, "sorry", DECK)
+    await creations.make(CID, 1, page.SLIDES, "a deck", "")
+    assert len(asked) == 2 and "could not be used" in asked[1][1]["content"]
+    assert "status = 'ready'" in sql[0][0]
+
+
+@pytest.mark.parametrize("answers", [("no", "no"), (RuntimeError("down"),)])
+async def test_a_failure_is_written_down_and_the_old_version_stays(monkeypatch, sql, answers):
+    _answers(monkeypatch, *answers)
+    await creations.make(CID, 2, page.SLIDES, "a deck", DECK)
+    assert len(sql) == 1 and "status = 'failed'" in sql[0][0]
+    assert sql[0][1]["x"] == creations.NOT_MADE
+
+
+async def test_start_answers_before_it_is_made(monkeypatch, sql):
+    spawned = []
+    monkeypatch.setattr(creations, "_spawn", lambda c: (spawned.append(c), c.close()))
+    got = await creations.start("ana@example.com", "weird", "  My   plan ", "x")
+    assert got["kind"] == page.PAGE and got["title"] == "My plan" and got["version"] == 1
+    assert len(spawned) == 1
+
+
+async def test_there_is_a_daily_limit(monkeypatch):
+    async def run(statement, params):
+        return [{"n": creations.MAX_PER_DAY}]
+    monkeypatch.setattr(creations, "_run", run)
+    with pytest.raises(creations.Refused):
+        await creations.start("ana@example.com", "page", "", "x")
+
+
+async def test_it_remembers_only_so_much(sql):
+    await creations.save_data(CID, {"a": "b\x00c"})
+    assert sql[0][1]["d"] == '{"a": "bc"}'
+    with pytest.raises(creations.Refused):
+        await creations.save_data(CID, {"a": "x" * creations.MAX_DATA})
+
+
+# --- whose it is ------------------------------------------------------------------
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", "", None), ("POST", "", {"what": "x"}), ("POST", "/change", {"change": "x"}),
+    ("GET", "/" + CID, None), ("POST", "/%s/use" % CID, {"version": 1}),
+    ("PUT", "/%s/data" % CID, {"data": {}}), ("DELETE", "/" + CID, None)])
+def test_nothing_without_a_person(client, sql, method, path, body):
+    r = client.request(method, "/api/tasks/creations" + path, json=body)
+    assert r.status_code == 401 and sql == []
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", "", None), ("POST", "/use", {"version": 1}),
+    ("PUT", "/data", {"data": {}}), ("DELETE", "", None)])
+def test_somebody_elses_is_not_there(client, sql, method, path, body):
+    r = client.request(method, "/api/tasks/creations/" + CID + path, json=body, headers=ME)
+    assert r.status_code == 404
+    assert len(sql) == 1 and "AND user_email = :e" in sql[0][0]
+    assert sql[0][1]["e"] == "ana@example.com"
+
+
+def test_a_bad_id_never_reaches_the_database(client, sql):
+    assert client.get("/api/tasks/creations/nope", headers=ME).status_code == 404
+    assert sql == []
+
+
+# --- the chat -----------------------------------------------------------------------
+
+def _tool():
+    path = HERE.parents[2] / "open-webui-functions" / "creations_tool.py"
+    if not path.exists():
+        pytest.skip("open-webui-functions is not in this image")
+    spec = importlib.util.spec_from_file_location("creations_tool", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Tools()
+
+
+def test_the_tool_says_what_the_page_reads(monkeypatch):
+    tool = _tool()
+
+    async def call(*a):
+        return True, {"id": CID, "version": 3, "title": "Q1"}
+    monkeypatch.setattr(tool, "_call", call)
+    said = asyncio.run(tool.make_creation("a deck", "slides", "Q1", {"email": "a@b.c"}))
+    lines = agent_artifacts.declared_this_turn([{"role": "tool", "content": said}])
+    assert lines == ["[aiui-artifact]: #creation/%s.3" % CID]
+
+
+def test_making_one_does_not_ask_first_and_jev_knows_it():
+    for name in ("make_creation", "change_creation", "list_my_creations"):
+        assert agent_tools.is_write_tool(name) is False
+    assert "presentation" in agent_jev.TOOL_NOTES["creations"]
+
+
+def test_the_frame_it_runs_in_has_no_origin():
+    html = (HERE.parent / "static" / "creations.html").read_text(encoding="utf8")
+    assert 'f.setAttribute("sandbox", "allow-scripts");' in html
+    assert "e.source !== now.frame.contentWindow" in html

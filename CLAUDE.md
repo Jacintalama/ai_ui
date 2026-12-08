@@ -518,6 +518,16 @@ reply's button sends. The click sends `skill_offer.ASK`, which forces the
 `skills` tool; nothing is saved until the person says yes to the draft. Gap:
 on the free-model path the pipe streams itself, so a copied link stays.
 
+### Creations (2026-12-08)
+Presentations, pages and small tools made in the main chat (`creations.py`,
+`creation_page.py`, `routes_creations.py`, migration 083, the `creations`
+Open WebUI tool). Made in the background by one model call; the reply carries
+`[aiui-artifact]: #creation/<uuid>.<version>` and `static/creations.html` shows
+it, in the reply and in the left menu. **What is made is code a model wrote:
+its frame is `sandbox="allow-scripts"` and must never get `allow-same-origin`**,
+and `creation_page.wrap` puts a policy in front that loads and sends nothing.
+Design: `docs/superpowers/specs/2026-12-08-creations-design.md`.
+
 ### Automation: run an agent from outside (2026-10-27)
 `POST /api/tasks/agents/run` with `Authorization: Bearer iok_...` runs one of
 the key owner's agents on a message and returns the answer

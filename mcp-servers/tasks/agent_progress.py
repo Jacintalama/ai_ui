@@ -55,6 +55,7 @@ TOOL_LABELS = {
     "agents": "your agents",
     "agent_builder": "your agents",
     "automations": "your automations",
+    "creations": "Creations",
     "server:mcp-proxy": "the web",
 }
 

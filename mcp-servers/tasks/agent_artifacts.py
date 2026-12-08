@@ -14,9 +14,9 @@ Pure, so it can be tested without a turn.
 """
 import re
 
-#: The whole line and only the whole line. The same three kinds and the same
+#: The whole line and only the whole line. The same kinds and the same
 #: id shape as AIUI_ARTIFACT in integrations-ui.js, which is what reads it.
-LINE = re.compile(r"^\[aiui-artifact\]: #(?:app|build|video)/"
+LINE = re.compile(r"^\[aiui-artifact\]: #(?:app|build|video|creation)/"
                   r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}[ \t]*$", re.MULTILINE)
 
 

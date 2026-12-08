@@ -506,6 +506,8 @@ FEATURES = {
     "agent_builder": "AI agents: makes agents or a team of agents for them",
     "video": "Videos: makes short videos",
     "excel_creator": "Spreadsheets: makes an Excel file",
+    "creations": "Creations: makes presentations, pages, charts and small "
+                 "tools right in the chat",
     "documents": "Documents: reads and writes documents",
     "server:mcp-proxy": "Web search and their connected apps",
 }
