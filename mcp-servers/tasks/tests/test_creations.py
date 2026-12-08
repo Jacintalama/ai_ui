@@ -79,6 +79,81 @@ def test_the_title_is_read_from_the_page():
     assert page.title_in(DECK) == "Plan & Q1"
 
 
+# --- what is edited by hand ---------------------------------------------------------
+
+SHEET = ('<!doctype html><html><head><title>Budget</title></head><body><script '
+         'type="application/json" id="aiui-data">{"rows": [["A"], ["1"]]}</script></body></html>')
+
+
+def test_a_sheet_board_and_doc_need_something_the_editor_can_open():
+    assert page.problem(page.SHEET, SHEET) == ""
+    assert page.problem(page.SHEET, SHEET.replace('"rows"', '"nope"'))
+    assert page.problem(page.SHEET, SHEET.replace('["1"]', '"1"'))
+    assert page.problem(page.SHEET, SHEET.replace("[[", "["))
+    assert page.problem(page.BOARD, SHEET)
+    assert page.problem(page.DOC, "<html><p>no</p></html>")
+    for kind in page.EDITED:
+        assert page.problem(kind, page.blank(kind)) == ""
+
+
+def test_only_its_content_is_shown_in_our_editor():
+    out = page.wrap(page.SHEET, SHEET.replace("<body>", "<body><script>evil()</script>"), {}, 3)
+    assert "evil()" not in out and '"aiui-edit:3"' in out
+    assert out.index("Content-Security-Policy") < out.index("aiui-data")
+    for kind in page.EDITED:
+        assert "aiui-tools" in page.wrap(kind, "", {}, 1)
+
+
+def test_a_cell_cannot_end_the_script_it_is_in():
+    typed = '{"rows": [["</script><script>evil()"]]}'
+    out = page.with_edits(page.SHEET, SHEET, 2, {"aiui-edit:2": typed})
+    assert "</script><script>evil()" not in out and "<title>Budget</title>" in out
+
+
+def test_what_was_typed_is_what_a_change_starts_from():
+    doc = page.blank(page.DOC)
+    assert "<p>mine</p>" in page.with_edits(page.DOC, doc, 1, {"aiui-edit:1": "<p>mine</p>"})
+    assert page.with_edits(page.DOC, doc, 2, {"aiui-edit:1": "<p>mine</p>"}) == doc
+    assert page.with_edits(page.SHEET, SHEET, 1, {"aiui-edit:1": "{broken"}) == SHEET
+    assert page.with_edits(page.PAGE, DECK, 1, {"aiui-edit:1": "x"}) == DECK
+
+
+async def test_change_sends_the_typing_to_the_model(monkeypatch):
+    row = {"id": CID, "title": "T", "kind": page.DOC, "live_version": 1}
+
+    async def run(statement, params):
+        if "count(*)" in statement:
+            return [{"n": 0}]
+        if "SELECT v.n" in statement:
+            return [{"n": 1, "status": "ready", "ask": ""}]
+        if "SELECT html" in statement:
+            return [{"html": page.blank(page.DOC)}]
+        if "data FROM" in statement:
+            return [dict(row, data={"aiui-edit:1": "<p>mine</p>"})]
+        return []
+    made = []
+    monkeypatch.setattr(creations, "_run", run)
+    monkeypatch.setattr(creations, "make", lambda *a: made.append(a))
+    monkeypatch.setattr(creations, "_spawn", lambda c: None)
+    await creations.change("ana@example.com", row, "shorter")
+    assert "<p>mine</p>" in made[0][4]
+
+
+def test_only_what_is_edited_by_hand_can_start_blank(client, sql, monkeypatch):
+    monkeypatch.setattr(creations, "_spawn", lambda c: pytest.fail("nothing to make"))
+    assert client.post("/api/tasks/creations", json={"kind": "slides", "what": " "},
+                       headers=ME).status_code == 422
+    assert sql == []
+    r = client.post("/api/tasks/creations", json={"kind": "sheet"}, headers=ME)
+    assert r.status_code == 200 and sql[-1][1]["s"] == "ready" and "aiui-data" in sql[-1][1]["h"]
+
+
+@pytest.mark.parametrize("kind", page.KINDS)
+def test_every_kind_has_a_tile(kind):
+    html = (HERE.parent / "static" / "creations.html").read_text(encoding="utf8")
+    assert "        %s: { tile:" % kind in html and "--%s-ink:" % kind in html
+
+
 # --- which one they mean ----------------------------------------------------------
 
 ROWS = [{"id": CID, "title": "Q1 plan"},

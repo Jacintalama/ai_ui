@@ -526,7 +526,11 @@ Open WebUI tool). Made in the background by one model call; the reply carries
 it, in the reply and in the left menu. **What is made is code a model wrote:
 its frame is `sandbox="allow-scripts"` and must never get `allow-same-origin`**,
 and `creation_page.wrap` puts a policy in front that loads and sends nothing.
-Design: `docs/superpowers/specs/2026-12-08-creations-design.md`.
+A doc, sheet and whiteboard are content only, shown in our own editors
+(`creation_kit/`); what is typed is kept in `data` under `aiui-edit:<version>`
+and `page.with_edits` puts it into the next change.
+Design: `docs/superpowers/specs/2026-12-08-creations-design.md` and
+`2026-12-08-creations-gallery-design.md`.
 
 ### Automation: run an agent from outside (2026-10-27)
 `POST /api/tasks/agents/run` with `Authorization: Bearer iok_...` runs one of
