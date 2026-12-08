@@ -203,6 +203,10 @@ READ_METHODS: frozenset[str] = frozenset({
     # answered with a request for permission to read a list (live,
     # 2026-11-04).
     "suggest_skills",
+    # Made in private, in the person's own Creations, and an older version is
+    # one press away, so asking first would only be in the way (2026-12-08).
+    "make_creation",
+    "change_creation",
     # The same fall-through: "status" is no kind of verb. Both only say how
     # something already started is getting on. Unpinned, saying yes to a
     # build stopped again on "IO wants to run: build_status. Reply yes to let
