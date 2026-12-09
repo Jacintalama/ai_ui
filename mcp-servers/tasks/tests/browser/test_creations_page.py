@@ -325,3 +325,28 @@ def test_a_decoration_across_words_is_hidden(site):
     expect(deck.locator("#cross")).to_be_hidden()
     for kept in ("#round", "#back", "#corner", "#near"):
         expect(deck.locator(kept)).to_be_visible()
+
+
+def test_the_slide_buttons_are_plain_to_see_in_a_big_frame(browser):
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    try:
+        deck = Site(page).go("?embed=1&id=%s&v=1" % CID)
+        playwright_api.expect(deck.get_by_text("Slide 1")).to_be_visible()
+        frame = page.frames[-1]
+        bar = frame.evaluate("(function(){var b=document.getElementById('aiui-deck'),r=b.getBoundingClientRect();"
+                             "return [getComputedStyle(b).opacity,(r.left+r.right)/2,innerWidth]})()")
+        assert bar[0] == "1"
+        assert abs(bar[1] - bar[2] / 2) < 2
+    finally:
+        page.close()
+
+
+def test_a_click_on_the_slide_turns_it(site):
+    deck = site.go("?embed=1&id=%s&v=1" % CID)
+    expect = playwright_api.expect
+    expect(deck.get_by_text("Slide 1")).to_be_visible()
+    box = site.page.locator("#stage").bounding_box()
+    site.page.mouse.click(box["x"] + box["width"] * .8, box["y"] + box["height"] * .4)
+    expect(deck.locator("#aiui-deck span")).to_have_text("2 / 3")
+    site.page.mouse.click(box["x"] + box["width"] * .1, box["y"] + box["height"] * .4)
+    expect(deck.locator("#aiui-deck span")).to_have_text("1 / 3")
