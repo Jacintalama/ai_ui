@@ -157,7 +157,8 @@ def row_of(a) -> dict:
             "hook_token": a.hook_token, "deliver_to": a.deliver_to,
             "enabled": bool(a.enabled), "created_at": _iso(a.created_at),
             "last_run_at": _iso(a.last_run_at), "last_status": a.last_status,
-            "run_count": int(a.run_count or 0)}
+            "run_count": int(a.run_count or 0),
+            "drafts_reply": bool(getattr(a, "drafts_reply", False))}
 
 
 def run_of(r) -> dict:
@@ -327,7 +328,7 @@ _runs = _runs_rows
 
 async def create(email: str, name: str, agent_id: str, instructions: str,
                  deliver_to: str, trigger: str = TRIGGER_WEBHOOK,
-                 trigger_query: str = "") -> dict:
+                 trigger_query: str = "", drafts_reply: bool = False) -> dict:
     # A webhook rule keeps an empty query even if one was passed: it would
     # be dead weight on the row and misleading on the page.
     # Kept for every trigger that watches something, which is every one
@@ -344,7 +345,8 @@ async def create(email: str, name: str, agent_id: str, instructions: str,
     return await _create(email, {"name": clean_name(name), "agent_id": agent_id,
                                  "instructions": instructions.strip(),
                                  "trigger": trigger, "trigger_query": query,
-                                 "deliver_to": deliver_to, "enabled": True})
+                                 "deliver_to": deliver_to, "enabled": True,
+                                 **({"drafts_reply": True} if drafts_reply else {})})
 
 
 async def list_for(email: str) -> list[dict]:

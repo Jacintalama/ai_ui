@@ -142,7 +142,7 @@ def browser():
 
 
 PANE_URLS = ["/cronjobs", "/app-builder", "/video-generation", "/channel",
-             "/ai-agents"]
+             "/ai-agents", "/creations"]
 
 
 @pytest.mark.parametrize("url_path", PANE_URLS)

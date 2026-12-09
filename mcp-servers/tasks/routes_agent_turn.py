@@ -59,7 +59,7 @@ from agent_runner import (CHANNEL_HTTP_TIMEOUT_SECONDS,
                           CHAT_TOKEN_TTL_SECONDS, FREE_POOL_EXHAUSTED,
                           ROUTER_EXHAUSTED, _chat, _list_agents,
                           _owui_user_id_for, _post_chat)
-from agent_tools import execute_tool_call, tools_that_ran
+from agent_tools import execute_tool_call, tools_barred, tools_that_ran
 from db import session
 from models import BotState
 from owui_token import mint_owui_token, session_stamp_for
@@ -610,8 +610,11 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
             # The subconscious: after a real answer, one detached completion
             # writes down what was settled. Fire and forget, never awaited
             # here.
-            agent_memory.schedule_reflection(
-                user_email, agent, token, _last_user_text(messages), answer)
+            # Not on a turn with no tools (teach.py): those words are a
+            # stranger's email, and must not become what an agent remembers.
+            if not tools_barred():
+                agent_memory.schedule_reflection(
+                    user_email, agent, token, _last_user_text(messages), answer)
             return {"answer": answer, "notes": notes,
                     "used": list(usage.called), "ran": list(usage.ran)}
         except agent_access.ApprovalRequired as err:
@@ -1268,6 +1271,13 @@ def _plain_question(agent_name: str, calls) -> str | None:
                    "Answer goes to: " + {
                        "chat": "the agent's chat", "discord": "your Discord thread",
                        "none": "whoever calls the URL"}.get(to, to)]
+    elif tool == "create_automation_from_my_reply":
+        opening = (("%s wants to learn from a reply you sent." % agent_name)
+                   if agent_name else "Learn from a reply you sent?")
+        details = ["Answer: " + (said("about") or "emails like it"),
+                   ("The way you answered: " + said("who")) if said("who") else "",
+                   "Emails matching: " + (said("watch") or "(nothing given)"),
+                   "Each reply is saved as a draft in your Gmail. It never sends."]
     else:
         return None
     lines = [opening, ""] + [d for d in details if d]
@@ -1972,6 +1982,11 @@ async def _tool_pick(body: ChatIn, text: str) -> list[str] | None:
                                              context, notes=notes) if notes
                         else agent_jev.pick_tools(body.user_email, text, tools,
                                                   context))
+        if (picked is not None and "automations" in tools
+                and "automations" not in picked and agent_routing.wants_teaching(text)):
+            # "answer price questions the way I answered Ana": 0.64 at the
+            # 0.75 cut, and every note that lifted it lowered another.
+            picked = list(picked) + ["automations"]
         pin_key = _tools_pin_key(body.chat_id, body.user_email)
         if picked:
             # Working on something: remember what with, so the next message

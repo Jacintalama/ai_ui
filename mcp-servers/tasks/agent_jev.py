@@ -559,6 +559,10 @@ TOOL_NOTES = {
     "documents": "documents the person uploaded here or wants made: "
                  "reading, writing, or listing the ones they have",
     "excel_creator": "making a spreadsheet or Excel file",
+    "creations": "making something to see and use right in the chat: a "
+                 "presentation or slides, a whiteboard, poster, page, chart, calculator, tracker, "
+                 "checklist, form, quiz or game; changing one made here, or "
+                 "saying what they have made in Creations",
     "executive_dashboard": "a summary dashboard of the person's business "
                            "numbers",
     # Named the way people ask for it, not the way we file it.
@@ -631,7 +635,8 @@ TOOL_NOTES = {
     "automations": "rules that run one of the person's agents each time "
                    "something happens or arrives (an email from somebody, a "
                    "card on a Trello list, a lead, a form, a webhook), not on "
-                   "a timer: making, listing, pausing or deleting them",
+                   "a timer: making, listing, pausing or deleting them, or "
+                   "answering emails from now on the way they answered one before",
     # Measured against the live router on 2026-10-30, not reasoned about.
     # Four ways of asking about a connected Trello picked this tool 3 times
     # out of 12 while the note read "GitHub, Notion, ClickUp, n8n

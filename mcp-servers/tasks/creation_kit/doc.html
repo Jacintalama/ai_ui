@@ -1,0 +1,50 @@
+<style>
+.paper{flex:1;min-height:0;overflow:auto}
+article.doc{max-width:46rem;min-height:60vh;margin:0 auto;padding:48px 32px 96px;outline:0;font-size:17px;line-height:1.6;overflow-wrap:anywhere}
+article.doc h1{font-size:34px;line-height:1.15;margin:0 0 16px}
+article.doc h2{font-size:23px;line-height:1.25;margin:32px 0 8px}
+article.doc h3{font-size:18px;margin:24px 0 4px}
+article.doc p,article.doc ul,article.doc ol,article.doc table,article.doc blockquote{margin:0 0 12px}
+article.doc blockquote{padding-left:16px;border-left:3px solid #c9c9d2;color:#55555f}
+article.doc table{border-collapse:collapse;width:100%}
+article.doc td,article.doc th{border:1px solid #d3d3da;padding:6px 10px;text-align:left;vertical-align:top}
+article.doc th{background:#f3f3f6}
+@media(max-width:560px){article.doc{padding:24px 16px 64px;font-size:16px}article.doc h1{font-size:28px}}
+</style>
+<div class="aiui-tools" role="toolbar" aria-label="Text">
+<select aria-label="Style"><option value="p">Text</option><option value="h1">Title</option><option value="h2">Heading</option><option value="h3">Small heading</option><option value="blockquote">Quote</option></select>
+<button type="button" data-do="bold" aria-label="Bold"><b>B</b></button>
+<button type="button" data-do="italic" aria-label="Italic"><i>I</i></button>
+<button type="button" data-do="underline" aria-label="Underline"><u>U</u></button>
+<button type="button" data-do="insertUnorderedList">Bullets</button>
+<button type="button" data-do="insertOrderedList">Numbers</button>
+<button type="button" data-do="undo">Undo</button>
+<button type="button" data-do="redo">Redo</button>
+</div>
+<script>(function(){
+var doc=document.querySelector("article.doc"),bar=document.querySelector(".aiui-tools"),pick=bar.querySelector("select");
+var paper=document.createElement("div");paper.className="paper";
+document.body.appendChild(bar);document.body.appendChild(paper);paper.appendChild(doc);
+var typed=aiuiTyped();if(typed!==null)doc.innerHTML=typed;
+doc.contentEditable="true";doc.setAttribute("role","textbox");doc.setAttribute("aria-multiline","true");doc.setAttribute("aria-label","Document");
+document.execCommand("defaultParagraphSeparator",false,"p");
+var range=null;
+// At once: the frame can be taken away at any moment.
+function keep(){aiuiKeep(doc.innerHTML)}
+doc.addEventListener("input",keep);
+doc.addEventListener("paste",function(e){e.preventDefault();
+  document.execCommand("insertText",false,e.clipboardData.getData("text/plain"))});
+document.addEventListener("selectionchange",function(){
+  var s=getSelection();if(!s.rangeCount||!doc.contains(s.anchorNode))return;
+  range=s.getRangeAt(0).cloneRange();
+  var b=String(document.queryCommandValue("formatBlock")).toLowerCase();
+  pick.value=/^(h1|h2|h3|blockquote)$/.test(b)?b:"p";
+  bar.querySelectorAll("[data-do]").forEach(function(x){
+    if(/bold|italic|underline|List/.test(x.dataset.do))x.setAttribute("aria-pressed",document.queryCommandState(x.dataset.do))})});
+function run(cmd,v){doc.focus();
+  if(range){var s=getSelection();s.removeAllRanges();s.addRange(range)}
+  document.execCommand(cmd,false,v);keep()}
+bar.addEventListener("mousedown",function(e){if(e.target.closest("button"))e.preventDefault()});
+bar.addEventListener("click",function(e){var b=e.target.closest("[data-do]");if(b)run(b.dataset.do)});
+pick.onchange=function(){run("formatBlock",pick.value)};
+})();</script>

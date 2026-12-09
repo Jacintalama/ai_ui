@@ -91,6 +91,7 @@ async def _rules() -> list[dict]:
         rows = (await s.execute(sql_text(
             "SELECT a.id, a.user_email, a.name, a.agent_id, a.instructions, "
             "       a.trigger, a.trigger_query, a.deliver_to, a.hook_token, "
+            "       a.drafts_reply, "
             "       COALESCE(c.after_epoch, "
             "                EXTRACT(EPOCH FROM a.created_at)::bigint) AS after_epoch, "
             "       COALESCE(c.seen_ids, '') AS seen_ids "
