@@ -288,4 +288,6 @@ def test_the_frame_it_runs_in_has_no_origin():
 
 
 def test_the_slide_prompt_keeps_decorations_off_words():
-    assert "nothing may sit on top of text" in page._SLIDES
+    said = " ".join(page._SLIDES.split())
+    assert "nothing may sit on top of text" in said
+    assert "at least 40px from any text" in said

@@ -51,8 +51,9 @@ _SLIDES = """This is a PRESENTATION.
 - Give each slide one point, and vary the layouts: an opening slide, a big
   number, a comparison, a chart or diagram in SVG, a closing slide. Not a
   title and bullets every time.
-- Give every slide its own background, and keep decorations (shapes,
-  circles, lines) clear of every word: nothing may sit on top of text.
+- Give every slide its own background. Put decorations (shapes, circles,
+  lines) only in empty space, at least 40px from any text: nothing may sit
+  on top of text. A decoration that crosses words is removed.
 - Write no navigation, page numbers or animation. The player adds those.
 """
 
@@ -229,7 +230,7 @@ _PLAYER = """<style>
 html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important}
 body>section.slide{position:fixed!important;left:0!important;top:0!important;margin:0!important;
 width:1280px!important;min-height:720px!important;box-sizing:border-box!important;max-width:none!important;
-transform-origin:0 0!important;visibility:hidden!important}
+transform-origin:0 0!important;visibility:hidden!important;box-shadow:0 10px 50px rgba(0,0,0,.45)!important}
 body>section.slide[data-on]{visibility:visible!important}
 #aiui-deck{position:fixed;right:4px;bottom:2px;z-index:2147483647;display:flex;align-items:center;gap:4px;
 padding:2px;border-radius:8px;background:rgba(10,10,11,.82);color:#ededee;
@@ -250,9 +251,31 @@ function show(i){at=Math.max(0,Math.min(all.length-1,i));
 all.forEach(function(s,j){if(j===at){s.setAttribute("data-on","");s.removeAttribute("aria-hidden")}
 else{s.removeAttribute("data-on");s.setAttribute("aria-hidden","true")}});
 n.textContent=(at+1)+" / "+all.length;edge(all[at]);fit()}
-function edge(s){var c=getComputedStyle(s).backgroundColor,r=document.documentElement.style,d=document.body.style;
-var a=c.split(",");if(c==="transparent"||(a.length===4&&parseFloat(a[3])===0)){r.removeProperty("background");d.removeProperty("background");return}
-r.setProperty("background",c,"important");d.setProperty("background",c,"important")}
+function edge(s){var c=getComputedStyle(s).backgroundColor,r=document.documentElement.style,d=document.body.style,
+a=c.slice(c.indexOf("(")+1,c.length-1).split(","),v;
+if(c==="transparent"||(c.indexOf("rgb")===0&&a.length===4&&parseFloat(a[3])===0)){r.removeProperty("background");d.removeProperty("background");return}
+v=c.indexOf("rgb")===0?"rgb("+[0,1,2].map(function(i){return Math.round(parseFloat(a[i])*.6)}).join(", ")+")"
+:"color-mix(in srgb, "+c+" 60%, #000)";
+r.setProperty("background",v,"important");d.setProperty("background",v,"important")}
+function words(s){var w=document.createTreeWalker(s,NodeFilter.SHOW_TEXT),out=[],t,g;
+while((t=w.nextNode())){if(!t.nodeValue.trim())continue;g=document.createRange();g.selectNodeContents(t);
+[].forEach.call(g.getClientRects(),function(q){var k=q.height*.18;
+if(q.width&&q.height)out.push({left:q.left,right:q.right,top:q.top+k,bottom:q.bottom-k})})}return out}
+function round(e,q){var r=getComputedStyle(e).borderTopLeftRadius,n=parseFloat(r)||0;
+return r.slice(-1)==="%"?n>=40:n>=.4*Math.min(q.width,q.height)}
+function crosses(q,o,t){var inBox=function(x,y){if(!o)return x>=q.left-1&&x<=q.right+1&&y>=q.top-1&&y<=q.bottom+1;
+var a=(x-(q.left+q.right)/2)/(q.width/2),b=(y-(q.top+q.bottom)/2)/(q.height/2);return a*a+b*b<=1.02},
+cx=(q.left+q.right)/2,cy=(q.top+q.bottom)/2,
+px=Math.max(t.left,Math.min(cx,t.right)),py=Math.max(t.top,Math.min(cy,t.bottom)),hit;
+if(o){var a=(px-cx)/(q.width/2),b=(py-cy)/(q.height/2);hit=a*a+b*b<1}
+else hit=q.left<t.right&&t.left<q.right&&q.top<t.bottom&&t.top<q.bottom;
+return hit&&!(inBox(t.left,t.top)&&inBox(t.right,t.top)&&inBox(t.left,t.bottom)&&inBox(t.right,t.bottom))}
+function clear(s){var box=s.getBoundingClientRect(),ws=words(s);
+[].forEach.call(s.querySelectorAll("*"),function(e){var st=getComputedStyle(e),q,o;
+if(st.position!=="absolute"&&st.position!=="fixed")return;
+if(e.textContent.trim()||e.querySelector("img,video,canvas,picture")||/^(IMG|VIDEO|CANVAS|PICTURE)$/.test(e.tagName))return;
+q=e.getBoundingClientRect();if(!q.width||!q.height||q.width*q.height>.6*box.width*box.height)return;
+o=round(e,q);if(ws.some(function(t){return crosses(q,o,t)}))e.style.setProperty("visibility","hidden","important")})}
 function fit(){var big=innerHeight>=700,room=innerHeight-(big?0:40),s=all[at],h=Math.max(720,s.scrollHeight),k=Math.min(innerWidth/1280,room/h);
 bar.toggleAttribute("data-big",big);
 s.style.setProperty("transform","translate("+(innerWidth-1280*k)/2+"px,"+(room-h*k)/2+"px) scale("+k+")","important")}
@@ -264,7 +287,7 @@ else if(k==="Home")show(0);else if(k==="End")show(all.length-1)});
 var x=null;addEventListener("touchstart",function(e){x=e.touches[0].clientX},{passive:true});
 addEventListener("touchend",function(e){if(x===null)return;var d=e.changedTouches[0].clientX-x;x=null;
 if(Math.abs(d)>40)show(at+(d<0?1:-1))});
-show(0)})();</script>"""
+all.forEach(clear);show(0)})();</script>"""
 
 _KIT = pathlib.Path(__file__).parent / "creation_kit"
 
