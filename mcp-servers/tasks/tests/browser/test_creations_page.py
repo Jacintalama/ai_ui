@@ -284,3 +284,23 @@ def test_a_phone_has_no_sideways_scroll(site):
     site.go()
     site.page.get_by_role("button", name="Docs").click()
     assert site.page.evaluate("document.documentElement.scrollWidth") <= 360
+
+
+def _deck_colours(site, slide_style):
+    site.html = ("<!doctype html><html><head><style>body{background:#f4ecd8}"
+                 ".slide{%s}</style></head><body>" % slide_style
+                 + "".join('<section class="slide"><h1>Slide %d</h1></section>' % i for i in (1, 2))
+                 + "</body></html>")
+    deck = site.go("?embed=1&id=%s&v=1" % CID)
+    playwright_api.expect(deck.get_by_text("Slide 1")).to_be_visible()
+    frame = site.page.frames[-1]
+    return frame.evaluate("[document.documentElement,document.body].map("
+                          "function(e){return getComputedStyle(e).backgroundColor}).join(' ')")
+
+
+def test_the_space_beside_a_slide_is_the_slide_colour(site):
+    assert _deck_colours(site, "background:#14532d;color:#fff") == "rgb(20, 83, 45) rgb(20, 83, 45)"
+
+
+def test_a_see_through_slide_keeps_the_page_colour(site):
+    assert _deck_colours(site, "color:#222") == "rgba(0, 0, 0, 0) rgb(244, 236, 216)"

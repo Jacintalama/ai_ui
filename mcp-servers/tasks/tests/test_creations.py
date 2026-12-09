@@ -285,3 +285,7 @@ def test_the_frame_it_runs_in_has_no_origin():
     html = (HERE.parent / "static" / "creations.html").read_text(encoding="utf8")
     assert 'f.setAttribute("sandbox", "allow-scripts");' in html
     assert "e.source !== now.frame.contentWindow" in html
+
+
+def test_the_slide_prompt_keeps_decorations_off_words():
+    assert "nothing may sit on top of text" in page._SLIDES
