@@ -51,6 +51,8 @@ _SLIDES = """This is a PRESENTATION.
 - Give each slide one point, and vary the layouts: an opening slide, a big
   number, a comparison, a chart or diagram in SVG, a closing slide. Not a
   title and bullets every time.
+- Give every slide its own background, and keep decorations (shapes,
+  circles, lines) clear of every word: nothing may sit on top of text.
 - Write no navigation, page numbers or animation. The player adds those.
 """
 
@@ -247,7 +249,10 @@ document.body.appendChild(bar);var b=bar.querySelectorAll("button"),n=bar.queryS
 function show(i){at=Math.max(0,Math.min(all.length-1,i));
 all.forEach(function(s,j){if(j===at){s.setAttribute("data-on","");s.removeAttribute("aria-hidden")}
 else{s.removeAttribute("data-on");s.setAttribute("aria-hidden","true")}});
-n.textContent=(at+1)+" / "+all.length;fit()}
+n.textContent=(at+1)+" / "+all.length;edge(all[at]);fit()}
+function edge(s){var c=getComputedStyle(s).backgroundColor,r=document.documentElement.style,d=document.body.style;
+var a=c.split(",");if(c==="transparent"||(a.length===4&&parseFloat(a[3])===0)){r.removeProperty("background");d.removeProperty("background");return}
+r.setProperty("background",c,"important");d.setProperty("background",c,"important")}
 function fit(){var big=innerHeight>=700,room=innerHeight-(big?0:40),s=all[at],h=Math.max(720,s.scrollHeight),k=Math.min(innerWidth/1280,room/h);
 bar.toggleAttribute("data-big",big);
 s.style.setProperty("transform","translate("+(innerWidth-1280*k)/2+"px,"+(room-h*k)/2+"px) scale("+k+")","important")}
