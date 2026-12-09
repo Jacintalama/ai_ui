@@ -1771,6 +1771,19 @@
         else if (destPlat === "slack") { destClass = "slack"; destGlyph = ICON_SLACK; destText = "Delivered to Slack"; }
         else { destClass = ""; destGlyph = ICON_REPEAT; destText = "Delivered to " + (destPlat ? destPlat.charAt(0).toUpperCase() + destPlat.slice(1) : "a linked channel"); }
       }
+      // THE LAST ANSWER DID NOT ARRIVE (2026-12-07). The bot said "delivered"
+      // whatever Discord answered, so a lost answer looked like any other.
+      // `=== false` only: null is a run with nowhere to go, or one from
+      // before this was kept. The chip then names the place and no more.
+      const undelivered = hasDest && !!runs[0] && runs[0].delivered === false;
+      const destPlace = destText.replace("Delivered to ", "");
+      if (undelivered) {
+        destText = destPlace.charAt(0).toUpperCase() + destPlace.slice(1);
+      }
+      const lost = !undelivered ? "" : `<div class="sched-fix sched-undelivered">
+           <span class="sched-fix-text">Not delivered to ${escapeHtml(destPlace)}. The last answer could not be posted there.</span>
+           <button class="btn sm primary" type="button" data-act="read-answer">Read the answer</button>
+         </div>`;
       // Emailed and not linked to a chat: the emailed chip IS its delivery,
       // so "No delivery" beside it would contradict it.
       const destChip = (!hasDest && s.email_me === true) ? ""
@@ -1834,6 +1847,7 @@
          ${prompt}
          ${problem}
          ${fix}
+         ${lost}
          ${result}
          <div class="sched-actions">
            <button class="btn sm primary" type="button" data-act="run">Run now</button>
@@ -1862,6 +1876,8 @@
       delBtn.addEventListener("click", () => deleteSchedule(s, card));
       const outBtn = card.querySelector('[data-act="outputs"]');
       if (outBtn) outBtn.addEventListener("click", () => openOutputs(s.id));
+      const readBtn = card.querySelector('[data-act="read-answer"]');
+      if (readBtn) readBtn.addEventListener("click", () => openOutputs(s.id));
       card.querySelector('[data-act="mute"]').addEventListener("click", () => muteSchedule(s, card));
       card.querySelector('[data-act="edit"]').addEventListener("click", () => startEdit(s));
       const fixEmail = card.querySelector('[data-act="fix-email"]');

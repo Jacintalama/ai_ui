@@ -206,3 +206,23 @@ async def test_default_platform_is_discord(monkeypatch):
     assert resp.status_code == 200
     assert len(fake.posted) == 1
     assert fake.posted[0][0] == "123"
+
+@pytest.mark.asyncio
+async def test_a_post_discord_did_not_take_is_not_called_delivered(monkeypatch):
+    """It said "delivered" whatever Discord answered, so a lost cron answer
+    looked like one that arrived (2026-12-07). Slack already said 502."""
+    main_mod, fake = _wire(monkeypatch, "s3cret")
+
+    async def refused(channel_id, content, components=None):
+        return False
+    monkeypatch.setattr(fake, "post_channel_message", refused)
+    transport = ASGITransport(app=main_mod.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/internal/schedule-result",
+            headers={"X-Internal-Secret": "s3cret"},
+            json={"channel_id": "123", "schedule_name": "n",
+                  "status": "completed", "result": "hi"},
+        )
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "Discord delivery failed"

@@ -1501,7 +1501,15 @@ async def schedule_result(
     if body.schedule_id and body.status not in ("completed", "skipped"):
         from handlers.app_builder_panel import build_retry_components
         components = build_retry_components(body.schedule_id)
-    await discord_client.post_channel_message(body.channel_id, message, components=components)
+    ok = await discord_client.post_channel_message(
+        body.channel_id, message, components=components)
+    if not ok:
+        # It answered "delivered" either way, so a lost answer looked like one
+        # that arrived (2026-12-07). The tasks service tries once more.
+        logger.error(
+            "Discord schedule-result delivery failed schedule_id=%s channel=%s status=%s",
+            body.schedule_id, body.channel_id, body.status)
+        raise HTTPException(status_code=502, detail="Discord delivery failed")
     return {"status": "delivered"}
 
 
