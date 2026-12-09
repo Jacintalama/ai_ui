@@ -1,0 +1,20 @@
+diff --git a/open_webui/routers/audio/__init__.py b/open_webui/routers/audio/__init__.py
+--- a/open_webui/routers/audio/__init__.py
++++ b/open_webui/routers/audio/__init__.py
+@@ -868,10 +868,14 @@ async def _transcribe_whisper(request, file_path, languages, file_dir, id):
+     model = request.app.state.faster_whisper_model
+ 
+     def _run():
++        from .whisper_input import prepare_whisper_input, transcribe_dictation
++
+-        segments, info = model.transcribe(
+-            file_path,
++        segments, info = transcribe_dictation(
++            model,
++            prepare_whisper_input(file_path),
++            accept_language=request.headers.get('accept-language'),
+             beam_size=5,
+             vad_filter=WHISPER_VAD_FILTER,
+             language=languages[0],
+             multilingual=WHISPER_MULTILINGUAL,
+         )

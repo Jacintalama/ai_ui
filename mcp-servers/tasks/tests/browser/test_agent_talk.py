@@ -173,7 +173,9 @@ def _open(browser, page_file, init=FAKE_SPEECH):
             r.fulfill(status=200, content_type="text/html",
                       body=render.turn_open(text, "t9", at=_now()) + render.turn_close())
             return
-        if url.endswith("/api/config"):
+        if url.endswith("/api/v1/users/user/settings"):
+            body = {"ui": {"audio": {"stt": {"language": "de-CH"}}}}
+        elif url.endswith("/api/config"):
             body = {"audio": {"tts": {"engine": "elevenlabs", "voice": VOICE}}}
         elif "/api/v1/audio/speech" in url:
             pg.spoken.append(json.loads(r.request.post_data or "{}"))
@@ -520,6 +522,78 @@ def test_words_that_trail_off_are_waited_for(office):
     _hear(office, "tell me the weather and", "the news for today")
     _sent(office)
     assert office.sent == ["tell me the weather and the news for today"]
+
+
+def test_talk_uses_the_signed_in_users_speech_language(office):
+    _mic(office)
+    assert office.evaluate("() => window.__recs.at(-1).lang") == "de-CH"
+
+
+@pytest.mark.parametrize("interim", ["send the male", ""])
+def test_done_sends_the_browsers_final_correction(office, interim):
+    _mic(office)
+    if interim:
+        _hear(office, interim)
+    office.evaluate("""() => {
+        const rec = window.__recs.at(-1);
+        rec.stop = () => {
+            const result = [{ transcript: 'send the mail tomorrow' }];
+            result.isFinal = true;
+            rec.onresult({ results: [result] });
+            rec.onend();
+        };
+    }""")
+    office.locator("#cw-team .ap-mic").click()
+    _sent(office)
+    assert office.sent == ["send the mail tomorrow"]
+
+
+def test_speech_onset_keeps_a_slow_first_transcript(office):
+    _mic(office)
+    office.evaluate("() => window.__recs.at(-1).onspeechstart?.()")
+    office.wait_for_timeout(IDLE + 100)
+    assert not office.evaluate("() => window.__recs.at(-1).ended")
+    _hear(office, "send the mail tomorrow")
+    _sent(office)
+    assert office.sent == ["send the mail tomorrow"]
+
+
+def test_a_speech_onset_without_any_more_events_still_closes_talk(office):
+    _mic(office)
+    office.evaluate("() => window.__recs.at(-1).onspeechstart?.()")
+    office.wait_for_function("() => window.__recs.at(-1).ended", timeout=IDLE + UNFINISHED + 900)
+    assert office.sent == []
+
+
+def test_interim_guess_gets_time_to_settle(office):
+    _mic(office)
+    office.evaluate("""() => {
+        const result = [{ transcript: 'send the male' }];
+        result.isFinal = false;
+        const rec = window.__recs.at(-1);
+        rec.onresult({ results: [result] });
+        rec.onspeechend?.();
+    }""")
+    office.wait_for_timeout(QUIET + 100)
+    assert office.sent == []
+    _hear(office, "send the mail tomorrow")
+    _sent(office)
+    assert office.sent == ["send the mail tomorrow"]
+
+
+def test_muting_during_finalization_discards_late_words(office):
+    _mic(office)
+    _hear(office, "draft message")
+    office.evaluate("""() => {
+        const rec = window.__recs.at(-1);
+        rec.stop = () => {};
+        document.querySelector('#cw-team .ap-mic').click();
+        window.aiuiTalk.stop(document.querySelector('#cw-team .ap-composer'));
+        rec.onresult({ results: [[{ transcript: 'discard these words' }]] });
+        rec.onend();
+    }""")
+    office.wait_for_timeout(QUIET)
+    assert office.sent == []
 
 
 def test_the_browser_stopping_by_itself_keeps_listening(office):

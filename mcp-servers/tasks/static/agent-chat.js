@@ -413,6 +413,8 @@
   //: the page. Only answers to a message that was SPOKEN are read; typing
   //: again turns it off, so nobody is talked at who did not ask.
   var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var talkLanguage = "";
+  var requestedTalkLanguage = false;
   //: About 600 ElevenLabs credits at most per answer (0.5 a character on
   //: eleven_flash_v2_5); a longer answer is read up to a sentence end.
   var SPEAK_MAX_CHARS = 1200;
@@ -618,6 +620,20 @@
 
   function addMic(form) {
     if (!Recognition || !form || micOf(form)) return;
+    // Load the same speech language as the main chat before a mic press.
+    // Starting recognition stays synchronous with the user's gesture.
+    if (!requestedTalkLanguage) {
+      requestedTalkLanguage = true;
+      var url = "/api/v1/users/user/settings";
+      fetch(url, { headers: authHeaders() })
+        .then(function (r) { return jsonOrEmpty(r, url); })
+        .then(function (s) {
+          var stt = s && s.ui && s.ui.audio && s.ui.audio.stt;
+          if (stt && typeof stt.language === "string" && stt.language.trim()) {
+            talkLanguage = Intl.getCanonicalLocales(stt.language.trim())[0];
+          }
+        }).catch(function () { /* use the browser language */ });
+    }
     var b = document.createElement("button");
     b.type = "button";
     // ghost: the office's plain .btn is filled cyan, which made Talk look
@@ -682,7 +698,7 @@
   //: The turn ends: "send" what was said, or "drop" it and end the
   //: conversation. stop() lets the recogniser hand over its last words.
   function finish(turn, how) {
-    if (!turn || turn.ending) return;
+    if (!turn || turn.ending === "drop" || turn.ending === how) return;
     turn.ending = how;
     clearTimeout(turn.quiet);
     clearTimeout(turn.idle);
@@ -701,39 +717,60 @@
     var meeting = meetOf(form);
     var rec;
     try { rec = new Recognition(); } catch (e) { return; }
-    rec.lang = navigator.language || "en-US";
+    rec.lang = talkLanguage || navigator.language || "en-US";
     rec.interimResults = true;
     // Through pauses: a breath between "hey ada" and "what is the weather"
     // is not the end of the message.
     rec.continuous = true;
     var turn = { form: form, rec: rec, kept: keep ? keep.said : "", said: keep ? keep.said : "",
                  restarts: keep ? keep.restarts : 0, ending: "", quiet: null, idle: null,
+                 interim: !!(keep && keep.interim),
                  until: keep ? keep.until : Date.now() + TALK_MS.idle,
                  placeholder: keep ? keep.placeholder : input.placeholder,
                  began: Date.now(), quick: keep ? keep.quick || 0 : 0, why: "" };
     LISTENING = turn;
+    function waitForQuiet() {
+      clearTimeout(turn.idle);
+      clearTimeout(turn.quiet);
+      var delay = turn.interim ? TALK_MS.unfinished : quietFor(turn.said);
+      turn.quiet = setTimeout(function () { finish(turn, "send"); }, delay);
+    }
     if (!turn.said) {
       if (!meeting) {
         turn.idle = setTimeout(function () { finish(turn, "drop"); },
                                Math.max(0, turn.until - Date.now()));
       }
     } else {
-      turn.quiet = setTimeout(function () { finish(turn, "send"); }, quietFor(turn.said));
+      waitForQuiet();
     }
-    rec.onresult = function (ev) {
+    rec.onspeechstart = function () {
       if (LISTENING !== turn || turn.ending) return;
+      clearTimeout(turn.idle);
+      clearTimeout(turn.quiet);
+      // Give a slow first transcript time to arrive. Outside a meeting,
+      // a recognizer that goes silent after speech onset must still close.
+      if (!meeting) turn.idle = setTimeout(function () { finish(turn, "send"); },
+                                           TALK_MS.idle + TALK_MS.unfinished);
+    };
+    rec.onspeechend = function () {
+      if (LISTENING !== turn || turn.ending) return;
+      if (turn.said || !meeting) waitForQuiet();
+    };
+    rec.onresult = function (ev) {
+      // stop() can still deliver a corrected final result before onend.
+      if (LISTENING !== turn || turn.ending === "drop") return;
       var words = [];
       for (var i = 0; i < ev.results.length; i++) {
         var part = String(ev.results[i][0].transcript || "").trim();
         if (part) words.push(part);
       }
       turn.said = [turn.kept].concat(words).filter(Boolean).join(" ");
-      clearTimeout(turn.idle);
-      clearTimeout(turn.quiet);
-      if (turn.said) {
-        turn.quiet = setTimeout(function () { finish(turn, "send"); }, quietFor(turn.said));
-      }
       input.value = turn.said;
+      if (!turn.ending && turn.said) {
+        var last = ev.results[ev.results.length - 1];
+        turn.interim = !!(last && last.isFinal === false);
+        waitForQuiet();
+      }
     };
     rec.onerror = function (ev) {
       var why = ev && ev.error;
@@ -768,7 +805,7 @@
       if (!turn.ending && (meeting || turn.restarts < RESTARTS_MAX)) {
         // The browser stopped, not the person: go on listening.
         LISTENING = null;
-        listen(form, { said: turn.said, restarts: turn.restarts + 1,
+        listen(form, { said: turn.said, interim: turn.interim, restarts: turn.restarts + 1,
                        until: turn.until, placeholder: turn.placeholder, quick: quick });
         return;
       }
@@ -818,8 +855,9 @@
     e.preventDefault();
     var form = b.closest("form");
     if (LISTENING && LISTENING.form === form) {
-      // Done: send what was said, or, before a word, end the conversation.
-      finish(LISTENING, LISTENING.said ? "send" : "drop");
+      // The first transcript can arrive only after stop(). An empty final
+      // turn still ends the conversation without sending a message.
+      finish(LISTENING, "send");
       return;
     }
     if (LISTENING) finish(LISTENING, "drop");

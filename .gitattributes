@@ -1,2 +1,3 @@
 # Bash on Windows (Git Bash) cannot run a script checked out with CRLF.
 scripts/dev_up.sh text eol=lf
+openwebui-overrides/whisper/*.patch text eol=lf

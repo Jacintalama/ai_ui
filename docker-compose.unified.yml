@@ -901,7 +901,7 @@ services:
   # ===========================================================================
   open-webui:
     logging: *logging
-    image: ghcr.io/open-webui/open-webui:v0.12.0
+    build: ./openwebui-overrides/whisper
     container_name: open-webui
     deploy:
       resources:

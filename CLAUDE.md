@@ -122,7 +122,7 @@ Use the orchestrator script — it diffs against the last-deployed SHA, rsyncs o
 ```bash
 ORCH_HOST=46.224.193.25 ./scripts/deploy_orchestrator.sh
 ```
-It watches only: `mcp-servers/`, `api-gateway/`, `Caddyfile`, `docker-compose.unified.yml`, `scripts/`.
+It watches `mcp-servers/`, `mcp-proxy/`, `api-gateway/`, `openwebui-overrides/whisper/`, `Caddyfile`, `docker-compose.unified.yml`, and `scripts/`.
 
 It needs `rsync`, which is absent from Git Bash on Windows. Fallback: one `scp`
 per changed file, rebuild the service, then update `.deploy-state` by hand.

@@ -59,9 +59,8 @@ services:
       FAKE_DELAY_MS: "1500"
 
   open-webui:
-    # Must match production exactly: openwebui-overrides/index.html hardcodes
-    # this version's asset hashes.
-    image: ghcr.io/open-webui/open-webui:v0.12.0
+    # Share production's pinned image and local Whisper input handling.
+    build: ./openwebui-overrides/whisper
     depends_on:
       postgres:
         condition: service_healthy

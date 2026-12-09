@@ -65,7 +65,7 @@ echo "==> [2/6] compute changed paths"
 # nothing in it had ever deployed itself: PRs #139, #142, #149 and #150 all
 # shipped by hand and its image was three days old when that was noticed.
 # Hand-shipping is also what blocks the sweep below, so the two were one bug.
-ORCH_PATH_PATTERN='^(mcp-servers/|mcp-proxy/|api-gateway/|Caddyfile$|docker-compose\.unified\.yml$|scripts/)'
+ORCH_PATH_PATTERN='^(mcp-servers/|mcp-proxy/|api-gateway/|openwebui-overrides/whisper/|Caddyfile$|docker-compose\.unified\.yml$|scripts/)'
 
 if [[ -z "${PREVIOUS_SHA}" ]]; then
   # First deploy — everything is "changed"
@@ -180,6 +180,7 @@ while IFS= read -r path; do
     mcp-servers/io-mcp-wrappers/*) ;;  # agent-side only, not a compose service
     mcp-proxy/*)                 SERVICES[mcp-proxy]=1 ;;
     api-gateway/*)               SERVICES[api-gateway]=1 ;;
+    openwebui-overrides/whisper/*) SERVICES[open-webui]=1 ;;
     Caddyfile)                   SERVICES[caddy]=1 ;;
     docker-compose.unified.yml)  SERVICES[ALL]=1 ;;
     scripts/*)                   ;; # script changes don't trigger service rebuild
