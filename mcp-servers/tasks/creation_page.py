@@ -232,10 +232,10 @@ body>section.slide{position:fixed!important;left:0!important;top:0!important;mar
 width:1280px!important;min-height:720px!important;box-sizing:border-box!important;max-width:none!important;
 transform-origin:0 0!important;visibility:hidden!important;box-shadow:0 10px 50px rgba(0,0,0,.45)!important}
 body>section.slide[data-on]{visibility:visible!important}
-#aiui-deck{position:fixed;right:4px;bottom:2px;z-index:2147483647;display:flex;align-items:center;gap:4px;
+#aiui-deck{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:4px;
 padding:2px;border-radius:8px;background:rgba(10,10,11,.82);color:#ededee;
-font:13px/1 -apple-system,"Segoe UI",Roboto,sans-serif;opacity:1;transition:opacity 150ms ease}
-#aiui-deck[data-big]{opacity:.15}
+font:13px/1 -apple-system,"Segoe UI",Roboto,sans-serif;opacity:1;transition:opacity 300ms ease}
+#aiui-deck[data-quiet]{opacity:.5}
 #aiui-deck:hover,#aiui-deck:focus-within{opacity:1}
 #aiui-deck button{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:18px;cursor:pointer}
 #aiui-deck button:hover{background:rgba(255,255,255,.14)}
@@ -280,6 +280,11 @@ function fit(){var big=innerHeight>=700,room=innerHeight-(big?0:40),s=all[at],h=
 bar.toggleAttribute("data-big",big);
 s.style.setProperty("transform","translate("+(innerWidth-1280*k)/2+"px,"+(room-h*k)/2+"px) scale("+k+")","important")}
 b[0].onclick=function(){show(at-1)};b[1].onclick=function(){show(at+1)};addEventListener("resize",fit);
+var tq=0;function wake(){bar.removeAttribute("data-quiet");clearTimeout(tq);
+tq=setTimeout(function(){if(innerHeight>=700)bar.setAttribute("data-quiet","")},3000)}
+["mousemove","keydown","touchstart"].forEach(function(t){addEventListener(t,wake,{passive:true})});wake();
+addEventListener("click",function(e){if(e.target.closest&&e.target.closest("a,button,input,select,textarea,label,summary,[onclick],[contenteditable],#aiui-deck"))return;
+if(String(getSelection()))return;show(at+(e.clientX<innerWidth/3?-1:1))});
 addEventListener("keydown",function(e){var k=e.key;
 if(k==="ArrowRight"||k==="PageDown"||(k===" "&&e.target.tagName!=="BUTTON")){show(at+1);e.preventDefault()}
 else if(k==="ArrowLeft"||k==="PageUp"){show(at-1);e.preventDefault()}
