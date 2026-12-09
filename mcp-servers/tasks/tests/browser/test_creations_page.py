@@ -298,9 +298,30 @@ def _deck_colours(site, slide_style):
                           "function(e){return getComputedStyle(e).backgroundColor}).join(' ')")
 
 
-def test_the_space_beside_a_slide_is_the_slide_colour(site):
-    assert _deck_colours(site, "background:#14532d;color:#fff") == "rgb(20, 83, 45) rgb(20, 83, 45)"
+def test_the_space_beside_a_slide_is_a_darker_slide_colour(site):
+    assert _deck_colours(site, "background:#14532d;color:#fff") == "rgb(12, 50, 27) rgb(12, 50, 27)"
 
 
 def test_a_see_through_slide_keeps_the_page_colour(site):
     assert _deck_colours(site, "color:#222") == "rgba(0, 0, 0, 0) rgb(244, 236, 216)"
+
+
+def test_a_decoration_across_words_is_hidden(site):
+    site.html = ("<!doctype html><html><head><style>.slide{position:relative;width:1280px;height:720px}"
+                 ".d{position:absolute;border-radius:50%}</style></head><body>"
+                 '<section class="slide">'
+                 '<div class="d" id="cross" style="left:80px;top:80px;width:150px;height:150px;border:2px solid red"></div>'
+                 '<div class="d" id="round" style="left:600px;top:300px;width:300px;height:300px;background:#333"></div>'
+                 '<div class="d" id="back" style="left:0;top:0;width:1280px;height:720px;background:#eee"></div>'
+                 '<div class="d" id="corner" style="right:0;bottom:0;width:100px;height:100px;background:#333"></div>'
+                 '<div class="d" id="near" style="left:1000px;top:40px;width:200px;height:200px;background:#333"></div>'
+                 '<p style="position:absolute;left:1180px;top:226px;margin:0;font-size:30px">Hi</p>'
+                 '<p style="position:absolute;left:60px;top:200px;margin:0;font-size:30px">Subtropical and other</p>'
+                 '<p style="position:absolute;left:700px;top:420px;margin:0;font-size:40px">45%</p>'
+                 '</section><section class="slide"><h1>Two</h1></section></body></html>')
+    deck = site.go("?embed=1&id=%s&v=1" % CID)
+    expect = playwright_api.expect
+    expect(deck.get_by_text("Subtropical and other")).to_be_visible()
+    expect(deck.locator("#cross")).to_be_hidden()
+    for kept in ("#round", "#back", "#corner", "#near"):
+        expect(deck.locator(kept)).to_be_visible()
