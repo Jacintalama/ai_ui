@@ -1,7 +1,7 @@
 ---
 name: build-a-dashboard
 description: Turn numbers into a dashboard someone can look at. Use when asked for a dashboard, a chart, a visual, or a report of figures.
-allowed-tools: executive_dashboard
+allowed-tools: creations
 metadata:
   tags: data, reporting
 ---
@@ -11,8 +11,10 @@ metadata:
 ## Steps
 
 1. Establish the question it answers. A dashboard without one is decoration.
-2. Pick the few figures that answer it. Build with `create_dashboard`, or
-   `create_simple_dashboard` when there is one thing to show.
+2. Pick the few figures that answer it. Build it with `make_creation`,
+   kind "data", and put every figure and its label in `what`: whoever
+   makes it sees only that. It appears under your reply, so do not say
+   it is done before the tool says it is being made.
 3. Say what it shows and where the numbers came from.
 
 ## Rules

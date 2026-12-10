@@ -68,7 +68,7 @@ def test_every_tool_a_skill_needs_is_one_this_platform_has(skill):
     """A skill naming a tool nobody has is a skill that silently does nothing,
     and the form promises to tell people which tool to tick."""
     known = {"server:mcp-proxy", "gmail", "calendar", "gdrive", "documents",
-             "excel_creator", "executive_dashboard", "remember", "schedules",
+             "excel_creator", "executive_dashboard", "creations", "remember", "schedules",
              "account", "code", "video"}
     assert set(skill["tools"]) <= known, set(skill["tools"]) - known
 
@@ -363,3 +363,15 @@ def test_an_unknown_name_has_no_body():
     for bad in ("../secrets", "no-such-skill", "", None, 5,
                 "inbox-triage/../../etc/passwd"):
         assert agent_skills.body_of(bad) is None
+
+
+def test_a_dashboard_is_made_in_creations():
+    """Live 2026-12-10: "an infographic chart of our cafe sales" picked this
+    skill, which sent the main chat to create_simple_dashboard. That tool
+    returns a page of HTML to the model and nothing to the person, so the
+    reply said "Done" over nothing. Creations shows what it makes."""
+    skill = agent_skills.load_all()["build-a-dashboard"]
+    assert skill["tools"] == ["creations"]
+    assert 'make_creation' in skill["body"]
+    assert '"data"' in skill["body"]
+    assert "create_simple_dashboard" not in skill["body"]
