@@ -125,6 +125,28 @@ def wants_teaching(text) -> bool:
     return bool(_TEACH_CUE.search(str(text or "").replace(chr(8217), "'")))
 
 
+#: Asking for something Creations makes (2026-12-10). Jev scored
+#: "put together a whiteboard to brainstorm ideas for a team building day"
+#: 0.61 to 0.69 at the 0.75 cut under three wordings of the note, and "a
+#: checklist for moving house" 0.41 to 0.71, so the free model answered in
+#: text and said "say so once more". A make-word, then within a few words a
+#: thing only Creations makes. Files (Excel, Word, PDF) are other tools'.
+_CREATION_CUE = re.compile(
+    r"\b(?:make|making|create|creating|build|building|put together|draw|design|"
+    r"mock ?up|generate|set up|start)\b(?:\W+\w+){0,6}?\W+"
+    r"(?:whiteboards?|brainstorm(?:ing)? boards?|mind ?maps?|mood ?boards?|"
+    r"slides?|slide ?decks?|decks?|presentations?|posters?|flyers?|quiz(?:zes)?|"
+    r"checklists?|landing pages?|web ?pages?|calculators?|trackers?|infographics?)\b",
+    re.IGNORECASE)
+_FILE_WORDS = re.compile(r"\b(?:excel|xlsx|spreadsheet|word|docx|pdf|powerpoint|pptx|file)\b",
+                         re.IGNORECASE)
+
+
+def wants_creation(text) -> bool:
+    hay = str(text or "")
+    return bool(_CREATION_CUE.search(hay)) and not _FILE_WORDS.search(hay)
+
+
 _RULE_CUE = re.compile(r"\b(when|whenever|(?:every|each|any) ?time|automations?)\b",
                        re.IGNORECASE)
 

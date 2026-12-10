@@ -1987,6 +1987,9 @@ async def _tool_pick(body: ChatIn, text: str) -> list[str] | None:
             # "answer price questions the way I answered Ana": 0.64 at the
             # 0.75 cut, and every note that lifted it lowered another.
             picked = list(picked) + ["automations"]
+        if (picked is not None and "creations" in tools
+                and "creations" not in picked and agent_routing.wants_creation(text)):
+            picked = list(picked) + ["creations"]
         pin_key = _tools_pin_key(body.chat_id, body.user_email)
         if picked:
             # Working on something: remember what with, so the next message
