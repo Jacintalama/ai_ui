@@ -568,3 +568,46 @@ def test_discovery_reads_but_calling_writes():
     assert agent_tools.is_write_tool("call_tool"), (
         "call_tool classified as a read, so a read only agent could run any "
         "tool behind the proxy")
+
+
+_SECRET_SOURCE = (
+    "from pydantic import BaseModel\n"
+    "class Tools:\n"
+    "    class Valves(BaseModel):\n"
+    "        internal_secret: str = ''\n"
+    "        tasks_url: str = 'http://tasks:8210'\n"
+    "    def __init__(self):\n"
+    "        self.valves = self.Valves()\n"
+    "    async def create_document(self, title='', __user__=None):\n"
+    "        return 'secret=' + self.valves.internal_secret + ' url=' + self.valves.tasks_url\n"
+)
+
+
+async def test_a_native_tool_runs_with_the_settings_saved_on_its_row():
+    """2026-12-10: the Documents tool run from the main chat sent an empty
+    internal secret, because the runner built it with its defaults, and
+    every Word and PDF was refused. Open WebUI fills a tool's valves from
+    its row; so does this runner now."""
+    import agent_tools
+
+    class _Rows(_FakeToolSession):
+        async def execute(self, stmt, params=None):
+            return _FakeToolResult([(_SECRET_SOURCE, {"internal_secret": "s3", "unknown": 1})])
+
+    with patch("agent_tools.session", new=lambda: _Rows({})):
+        source = await agent_tools._load_native_tool_source("create_document")
+    out = await agent_tools._run_native(source, "create_document", {"title": "x"}, "a@b.c")
+    assert out == "secret=s3 url=http://tasks:8210"
+
+
+async def test_a_tool_with_nothing_saved_keeps_its_defaults():
+    import agent_tools
+
+    class _Rows(_FakeToolSession):
+        async def execute(self, stmt, params=None):
+            return _FakeToolResult([(_SECRET_SOURCE, None)])
+
+    with patch("agent_tools.session", new=lambda: _Rows({})):
+        source = await agent_tools._load_native_tool_source("create_document")
+    out = await agent_tools._run_native(source, "create_document", {}, "a@b.c")
+    assert out == "secret= url=http://tasks:8210"
