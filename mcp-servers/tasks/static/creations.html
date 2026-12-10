@@ -123,6 +123,31 @@
     .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--paper); }
     .said { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
             padding: 24px; text-align: center; color: var(--muted); }
+    /* While it is being made: a page that is plainly busy, not a still line. */
+    .making { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+              justify-content: center; gap: 18px; padding: 24px; }
+    .making .sheet { width: min(420px, 80%); aspect-ratio: 16 / 9; border-radius: 10px; padding: 7% 8%;
+                     background: var(--surface); border: 1px solid var(--border); display: flex;
+                     flex-direction: column; gap: 9%; overflow: hidden; }
+    .making .sheet.tall { aspect-ratio: 4 / 3; }
+    .making .bone { height: 9%; min-height: 6px; border-radius: 4px; background: var(--hover);
+                    background-image: linear-gradient(90deg, var(--hover) 0%, var(--border) 50%, var(--hover) 100%);
+                    background-size: 200% 100%; animation: bone 1.4s ease-in-out infinite; }
+    .making .bone.head { height: 16%; width: 60%; }
+    .making .bone:nth-child(3) { width: 85%; animation-delay: .15s; }
+    .making .bone:nth-child(4) { width: 70%; animation-delay: .3s; }
+    .making .bone:nth-child(5) { width: 78%; animation-delay: .45s; }
+    .making .step { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 14px; }
+    .making .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus);
+                   animation: beat 1s ease-in-out infinite; }
+    .making .time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    @keyframes bone { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    @keyframes beat { 0%, 100% { opacity: .3; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+    .card .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
+                background: var(--focus); vertical-align: middle; animation: beat 1s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .making .bone, .making .dot, .card .dot { animation: none; }
+    }
     .change { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--border); }
     .change input { flex: 1; background: var(--surface); }
     .note { padding: 4px 12px; font-size: 13px; color: var(--danger); }
@@ -371,6 +396,11 @@
           name.textContent = c.title;
           sub.textContent = KINDS[k].one + ", " +
             (c.status === "making" ? "being made" : c.status === "failed" ? "not finished" : day(c.updated_at));
+          if (c.status === "making") {
+            var beat = document.createElement("span");
+            beat.className = "dot";
+            sub.insertBefore(beat, sub.firstChild);
+          }
           b.appendChild(pic);
           b.appendChild(name);
           b.appendChild(sub);
@@ -443,6 +473,70 @@
       function clearFrame() {
         var f = $("stage").querySelector("iframe");
         if (f) f.remove();
+        stopMaking();
+      }
+
+      // ---- while it is being made ---------------------------------------
+      // A model writes the whole thing in one go, so there is no real progress
+      // to show. What is shown is honest about that: it is busy, how long it
+      // has been, and roughly what a model does in that time.
+      var STEPS = {
+        slides: ["Planning the slides", "Writing the words", "Choosing colours and layout", "Putting the slides together"],
+        doc: ["Planning the document", "Writing it", "Laying it out"],
+        sheet: ["Planning the columns", "Filling in the rows", "Adding the formulas"],
+        whiteboard: ["Planning the board", "Writing the notes", "Placing them"],
+        other: ["Planning it", "Writing it", "Styling it", "Putting it together"]
+      };
+      var tick = 0;
+
+      function stopMaking() {
+        clearInterval(tick);
+        tick = 0;
+        var m = $("stage").querySelector(".making");
+        if (m) m.remove();
+      }
+
+      function busy(mine, d) {
+        var stage = $("stage"), m = stage.querySelector(".making");
+        if (m && m.creation === mine) return;
+        stopMaking();
+        var v = (d.versions || []).filter(function (x) { return x.n === d.version; })[0];
+        var began = v && Date.parse(v.created_at);
+        if (!began || began > Date.now()) began = Date.now();
+        var steps = STEPS[d.kind] || STEPS.other;
+        m = document.createElement("div");
+        m.className = "making";
+        m.creation = mine;
+        var sheet = document.createElement("div");
+        sheet.className = "sheet" + (d.kind === "slides" ? "" : " tall");
+        ["bone head", "bone", "bone", "bone", "bone"].forEach(function (c) {
+          var b = document.createElement("span");
+          b.className = c;
+          sheet.appendChild(b);
+        });
+        var step = document.createElement("p"), dot = document.createElement("span"), words = document.createElement("span");
+        step.className = "step";
+        step.setAttribute("role", "status");
+        dot.className = "dot";
+        step.appendChild(dot);
+        step.appendChild(words);
+        var time = document.createElement("p");
+        time.className = "time";
+        m.appendChild(sheet);
+        m.appendChild(step);
+        m.appendChild(time);
+        stage.appendChild(m);
+        function show() {
+          var s = Math.max(0, Math.floor((Date.now() - began) / 1000));
+          // About 15 seconds a step; past the last, say it plainly.
+          var said = s >= 120 ? "Taking longer than usual, still working" :
+            steps[Math.min(steps.length - 1, Math.floor(s / 15))];
+          if (words.textContent !== said) words.textContent = said;
+          time.textContent = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) +
+            " so far. Most take under a minute or two.";
+        }
+        show();
+        tick = setInterval(show, 1000);
       }
 
       function open(id, v) {
@@ -475,10 +569,12 @@
           // or where a newer one failed.
           $("change").hidden = embed || d.status === "making" || (d.status === "ready" && d.version !== d.live_version);
           if (d.status === "making") {
-            $("said").textContent = "Making it. This takes a minute or two.";
+            $("said").textContent = "";
+            busy(mine, d);
             timer = setTimeout(function () { look(mine); }, 3000);
             return;
           }
+          stopMaking();
           if (d.status !== "ready") { $("said").textContent = d.error; return; }
           $("said").textContent = "";
           $("full").textContent = d.kind === "slides" ? "Present" : "Full screen";
