@@ -3,6 +3,7 @@
 Split out of agent_runner because it is the part with teeth: agent_runner
 decides what to say, this decides what actually happens to someone's mail.
 """
+import hashlib
 import inspect
 import contextlib
 import contextvars
@@ -840,19 +841,59 @@ async def _load_native_tool_source(
     # place, and this only pins down which one wins when it happens anyway.
     if allowed_tool_ids:
         stmt = sql_text(
-            "SELECT content FROM public.tool WHERE id IN :ids ORDER BY id"
+            "SELECT content, valves FROM public.tool WHERE id IN :ids ORDER BY id"
         ).bindparams(bindparam("ids", expanding=True))
         params: dict = {"ids": list(allowed_tool_ids)}
     else:
-        stmt = sql_text("SELECT content FROM public.tool ORDER BY id")
+        stmt = sql_text("SELECT content, valves FROM public.tool ORDER BY id")
         params = {}
     async with session() as s:
         rows = (await s.execute(stmt, params)).fetchall()
     needle = "def " + method_name + "("
-    for (content,) in rows:
+    for row in rows:
+        content = row[0]
         if content and needle in content:
+            _remember_valves(content, row[1] if len(row) > 1 else None)
             return content
     return None
+
+
+#: The settings saved on each tool row (its valves), by the source they were
+#: read with. Open WebUI fills a tool's valves from the row before calling
+#: it; a bare `Tools()` has only the defaults. Measured 2026-12-10: the
+#: Documents tool, run from the main chat this way, sent an empty internal
+#: secret and every Word and PDF was refused with a 403.
+_SAVED_VALVES: dict[str, dict] = {}
+
+
+def _source_key(source: str) -> str:
+    return hashlib.sha256(source.encode("utf-8", "replace")).hexdigest()
+
+
+def _remember_valves(source: str, valves) -> None:
+    if isinstance(valves, str):
+        try:
+            valves = json.loads(valves)
+        except ValueError:
+            valves = None
+    if isinstance(valves, dict) and valves:
+        _SAVED_VALVES[_source_key(source)] = valves
+    else:
+        _SAVED_VALVES.pop(_source_key(source), None)
+
+
+def _with_saved_valves(instance, tools_cls, source: str) -> None:
+    """Give the tool the settings saved on its row, the way Open WebUI does.
+    Keeps the defaults when nothing is saved or the saved ones do not fit."""
+    saved = _SAVED_VALVES.get(_source_key(source))
+    valves_cls = getattr(tools_cls, "Valves", None)
+    if not saved or valves_cls is None:
+        return
+    try:
+        fields = getattr(valves_cls, "model_fields", None) or {}
+        instance.valves = valves_cls(**{k: v for k, v in saved.items() if k in fields})
+    except Exception:                                       # noqa: BLE001
+        logger.warning("saved settings for a tool did not fit; using its defaults")
 
 
 def tools_defining(rows, method_names) -> set[str]:
@@ -936,6 +977,7 @@ async def _run_native(source: str, method_name: str, params: dict,
     if tools_cls is None:
         raise RuntimeError("tool module defines no Tools class")
     instance = tools_cls()
+    _with_saved_valves(instance, tools_cls, source)
     method = getattr(instance, method_name, None)
     if method is None:
         raise RuntimeError("tool module has no method " + method_name)
