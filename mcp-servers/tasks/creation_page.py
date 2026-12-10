@@ -29,7 +29,8 @@ explanation and no code fence.
 
 - Everything is inline. Nothing can be loaded: no CDN, no web fonts, no
   image addresses, no fetch. Draw pictures, icons and charts with inline SVG
-  or CSS.
+  or CSS. Size each SVG through its own class or attributes,
+  never one rule for every svg: that blows a small icon up to the page width.
 - Plain JavaScript only. No eval, no new Function, no alert, confirm or
   prompt, no links to other sites, no forms that submit.
 - localStorage works and is kept for the person. Use it when the thing should

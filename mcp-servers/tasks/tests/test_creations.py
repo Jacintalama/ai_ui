@@ -75,6 +75,14 @@ def test_a_change_sends_what_is_there_now():
     assert "PRESENTATION" not in page.prompt(page.PAGE, "x")[0]["content"]
 
 
+def test_it_is_told_not_to_size_every_svg_at_once():
+    """Live 2026-12-10: a sales chart wrote svg{width:100%} for its chart, and
+    the 56px coffee cup logo above it filled the whole frame at 667px."""
+    for kind in (page.PAGE, page.DATA, page.DESIGN, page.SLIDES):
+        told = page.prompt(kind, "x")[0]["content"]
+        assert "never one rule for every svg" in told
+
+
 def test_the_title_is_read_from_the_page():
     assert page.title_in(DECK) == "Plan & Q1"
 
