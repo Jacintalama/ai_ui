@@ -18,6 +18,8 @@ playwright>=1.40.0
 python-docx
 reportlab
 python-pptx
+# The Excel tool (excel_creator) runs here when the main chat or an agent calls it.
+openpyxl==3.1.5
 PyYAML>=6.0
 
 # Test-only: fakes httpx transports in tests/test_account_tool.py and friends.
