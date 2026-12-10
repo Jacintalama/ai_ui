@@ -122,9 +122,47 @@ def test_one_being_made_appears_by_itself(site):
     site.status = "making"
     deck = site.go("?embed=1&id=%s&v=1" % CID)
     expect = playwright_api.expect
-    expect(site.page.locator("#said")).to_contain_text("Making it")
+    busy = site.page.locator(".making")
+    expect(busy.locator(".step")).to_contain_text("Planning the slides")
+    expect(busy.locator(".time")).to_contain_text("0:0")
+    moving = site.page.evaluate("getComputedStyle(document.querySelector('.making .bone')).animationName")
+    assert moving == "bone"
+    site.page.wait_for_timeout(1500)
+    expect(busy.locator(".time")).not_to_contain_text("0:00 ")
     site.status = "ready"
     expect(deck.get_by_text("Slide 1")).to_be_visible(timeout=8000)
+    expect(busy).to_have_count(0)
+
+
+def test_the_wait_counts_from_when_it_was_asked_for(site):
+    site.status = "making"
+    real = site.answer
+
+    def asked_a_minute_ago(route):
+        if "/api/tasks/creations/" in route.request.url and route.request.method == "GET":
+            import datetime
+            began = (datetime.datetime.now(datetime.timezone.utc)
+                     - datetime.timedelta(seconds=70)).isoformat()
+            return route.fulfill(json={
+                "id": CID, "title": "Q1 plan", "kind": "slides", "version": 1, "live_version": 1,
+                "status": "making", "versions": [{"n": 1, "ask": "x", "status": "making",
+                                                  "created_at": began}], "html": ""})
+        return real(route)
+    site.page.unroute("**/*")
+    site.page.route("**/*", asked_a_minute_ago)
+    site.go("?embed=1&id=%s&v=1" % CID)
+    expect = playwright_api.expect
+    expect(site.page.locator(".making .time")).to_contain_text("1:1")
+    expect(site.page.locator(".making .step")).to_contain_text("Putting the slides together")
+
+
+def test_one_being_made_has_a_beating_dot_in_the_list(site):
+    site.rows = [{"id": CID, "title": "Q1", "kind": "slides", "status": "making",
+                  "updated_at": "2026-12-08T01:00:00Z"}]
+    site.go()
+    expect = playwright_api.expect
+    expect(site.page.locator(".card .dot")).to_have_count(1)
+    expect(site.page.locator(".card")).to_contain_text("being made")
 
 
 def test_the_list_opens_and_deletes(site):
