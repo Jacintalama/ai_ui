@@ -51,6 +51,7 @@ import connection_health
 import main_assistant
 import skill_fit
 import agent_made
+import made_files
 import skill_offer
 import agent_skills
 import routes_prefs
@@ -2572,8 +2573,9 @@ async def _chat_inner(body: ChatIn, x_internal_secret: str) -> dict:
     if not getattr(body, "route_only", False):
         return await _chat_turns(body, x_internal_secret)
     with (skill_offer.collecting() as made, agent_made.collecting() as agents,
-          agent_made.collecting_drafts() as drafts):
+          agent_made.collecting_drafts() as drafts, made_files.collecting() as files):
         out = await _chat_turns(body, x_internal_secret)
+    out = _with_file_links(out, files)
     if drafts and not any(_held(t) for t in out.get("turns") or []):
         # Revisions of the same agent replace its earlier draft. This also
         # covers a preview produced while another approved action resumes.
@@ -2584,6 +2586,25 @@ async def _chat_inner(body: ChatIn, x_internal_secret: str) -> dict:
         # can themselves mention something created or contain a skill link.
         return out
     return _with_skill_offer(_with_true_agent_claims(out, agents), made)
+
+
+def _with_file_links(out: dict, files: list) -> dict:
+    """`out` with a Download link under the last answer for each file a tool
+    made in this turn (made_files, 2026-12-10). A held question gets none:
+    nothing has run. Fails open: `out` as it came."""
+    try:
+        turns = out.get("turns")
+        if not files or not isinstance(turns, list) or not turns:
+            return out
+        last = turns[-1]
+        if not isinstance(last, dict) or _held(last) or not isinstance(last.get("answer"), str):
+            return out
+        new = turns[:-1] + [dict(last, answer=made_files.with_links(last["answer"], files))]
+        return {**out, **_reply(new, out.get("queue"), out.get("marker", ""),
+                                out.get("status", ""))}
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not add the Download links", exc_info=True)
+        return out
 
 
 def _with_true_agent_claims(out: dict, seen: list) -> dict:

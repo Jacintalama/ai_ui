@@ -20,6 +20,7 @@ import agent_activity
 import agent_events
 import agent_handoff
 import agent_made
+import made_files
 import main_assistant
 import own_mcp
 import skill_offer
@@ -1013,7 +1014,10 @@ async def _run_native(source: str, method_name: str, params: dict,
     result = method(**call_kwargs)
     if inspect.isawaitable(result):
         result = await result
-    return result if isinstance(result, str) else json.dumps(result)
+    result = result if isinstance(result, str) else json.dumps(result)
+    # A file inside the answer (a Word, PDF or Excel download) is kept for a
+    # Download link under the reply; the model gets a short line instead.
+    return await made_files.keep(user_email, result)
 
 
 def _name_and_params(tool_call) -> tuple[str, dict]:
