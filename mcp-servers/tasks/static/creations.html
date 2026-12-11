@@ -533,7 +533,7 @@
             steps[Math.min(steps.length - 1, Math.floor(s / 15))];
           if (words.textContent !== said) words.textContent = said;
           time.textContent = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) +
-            " so far. Most take under a minute or two.";
+            " so far. Most take under a minute.";
         }
         show();
         tick = setInterval(show, 1000);
