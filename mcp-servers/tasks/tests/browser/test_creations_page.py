@@ -529,3 +529,32 @@ def test_upload_csv_from_the_gallery(site, monkeypatch, tile, kind):
     region = report.get_by_role("table", name="region")
     playwright_api.expect(region.get_by_role("row", name="North 2")).to_be_visible()
     playwright_api.expect(region.get_by_role("row", name="West, coast 1")).to_be_visible()
+
+
+def test_the_chat_finds_a_new_creation_soon_after_the_reply_changes(site):
+    """2026-12-11, live: the reply was on screen 7 s after Enter and its
+    creation 18 s after. The saved messages were read only when two looks
+    five seconds apart saw the same page. Now a change brings a look 1.2 s
+    later, and that look reads the saved messages."""
+    host_js = (pathlib.Path(__file__).parents[3] / "gdrive" / "integrations-ui.js").read_text(encoding="utf8")
+    start = host_js.index("  var AIUI_SAVED_SOON_MS")
+    real = host_js[start:host_js.index("  // ===== End what the saved messages declare =====", start)]
+    host = """<main>one</main><script>
+    var aiuiSavedRead = {}, aiuiBuildLastLook = 0, fetched = 0, looks = 0;
+    function aiuiDrawSaved() {}
+    function aiuiFetchChat() { fetched++; return Promise.resolve({chat: {history: {}}}); }
+    function aiuiChainFromHistory() { return []; }
+    function aiuiSavedApps() { return []; }
+    function aiuiSavedVideos() { return []; }
+    function aiuiSavedCreations() { return []; }
+    function aiuiWatchVideos() {}
+    function aiuiWatchSavedBuilds() {}
+    function aiuiWatchBuilds() { looks++; aiuiReadSaved('c', document.querySelector('main').innerHTML); }
+    """ + real + "\naiuiWatchBuilds();</script>"
+    site.page.route("**/chat", lambda r: r.fulfill(body=host, content_type="text/html"))
+    site.page.goto("https://aiui.test/chat")
+    page = site.page
+    page.wait_for_function("fetched === 1")
+    page.evaluate("document.querySelector('main').textContent = 'one, and a reply that is longer'; aiuiWatchBuilds()")
+    page.wait_for_function("fetched === 2", timeout=2500)
+    assert page.evaluate("looks") == 3

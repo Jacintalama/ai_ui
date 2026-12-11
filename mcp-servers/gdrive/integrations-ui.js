@@ -7838,6 +7838,23 @@
     });
   }
 
+  // Look again shortly after the chat changes, rather than at the next
+  // five second look. Measured 2026-12-11: a reply was on screen 7 s after
+  // Enter and its creation 18 s after, because the saved messages are read
+  // only once two looks in a row see the same page, five seconds apart. The
+  // creation's loading screen is the point of showing it early.
+  var AIUI_SAVED_SOON_MS = 1200;
+  var aiuiSavedSoon = 0;
+
+  function aiuiLookSoon() {
+    if (aiuiSavedSoon) return;
+    aiuiSavedSoon = setTimeout(function () {
+      aiuiSavedSoon = 0;
+      aiuiBuildLastLook = 0;
+      aiuiWatchBuilds();
+    }, AIUI_SAVED_SOON_MS);
+  }
+
   function aiuiReadSaved(chatId, html) {
     var s = aiuiSavedRead;
     if (s.chat !== chatId) {
@@ -7853,6 +7870,7 @@
     var key = String(html.length);
     var settled = s.force || key === s.last;
     s.last = key;
+    if (!settled) aiuiLookSoon();
     if (!settled || s.busy || (key === s.key && !s.force)) return Promise.resolve();
     s.busy = true;
     s.force = false;
