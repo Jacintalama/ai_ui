@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 import crypto_utils  # encrypt OAuth tokens at rest (AIUI_FERNET_KEY)
 import connect_lock
+import office_text
 import oauth_state  # verify signed OAuth state (owner identity)
 
 app = FastAPI(
@@ -558,6 +559,33 @@ async def read_file(input: ReadFileInput, request: Request):
                     "content": resp.text[:MAX_CONTENT_SIZE],
                     "truncated": len(resp.text) > MAX_CONTENT_SIZE,
                 }
+
+    # Excel, Word and PowerPoint: their words, not base64 no model can read.
+    office = office_text.kind_of(mime_type, file_name)
+    if office and file_size <= 10 * 1024 * 1024:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                f"{GOOGLE_DRIVE_API}/files/{input.file_id}?alt=media",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=60.0,
+            )
+        if resp.status_code != 200:
+            return {"error": f"Download failed: {resp.status_code}", "file_name": file_name}
+        try:
+            content, cut = office_text.text_of(resp.content, office, MAX_CONTENT_SIZE)
+        except office_text.Unreadable as exc:
+            return {"error": f"Could not read this file: {exc}", "file_name": file_name}
+        return {
+            "file_name": file_name,
+            "file_type": {office_text.XLSX: "csv", office_text.DOCX: "docx",
+                          office_text.PPTX: "pptx"}[office],
+            "content": content,
+            "truncated": cut,
+        }
+    if mime_type == "application/vnd.ms-excel" or file_name.lower().endswith(".xls"):
+        return {"file_name": file_name, "file_type": mime_type,
+                "error": "This is an old .xls file, which cannot be read here. Save it as "
+                         ".xlsx or as a Google Sheet and ask again."}
 
     # Binary files (PDF etc.) — download and return as base64
     if file_size > 10 * 1024 * 1024:  # 10MB limit for binary
