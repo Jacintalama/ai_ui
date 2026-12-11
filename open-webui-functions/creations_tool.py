@@ -42,7 +42,7 @@ class Tools:
                        else "Creations could not do that just now.")
 
     def _made(self, data: dict, doing: str) -> str:
-        return ("%s %s. It takes one to three minutes and appears under this reply by itself. "
+        return ("%s %s. It usually takes under a minute and appears under this reply by itself. "
                 "Tell them that in one short sentence, and that it is saved in Creations in "
                 "the left menu. Do not describe what is in it, write its code, or give a "
                 "link. Copy this line at the end of your reply, on its own, after a blank "

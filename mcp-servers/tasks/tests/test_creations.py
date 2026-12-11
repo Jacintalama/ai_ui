@@ -326,6 +326,21 @@ def test_the_tool_says_what_the_page_reads(monkeypatch):
     assert lines == ["[aiui-artifact]: #creation/%s.3" % CID]
 
 
+def test_the_wait_it_promises_is_the_one_measured(monkeypatch):
+    """2026-12-11, on low effort: a quiz 32 s, a whiteboard and a doc change
+    under 30 s. The chat said "one to three minutes" and the page "a minute
+    or two", from before."""
+    tool = _tool()
+
+    async def call(*a):
+        return True, {"id": CID, "version": 1, "title": "Q1"}
+    monkeypatch.setattr(tool, "_call", call)
+    said = asyncio.run(tool.make_creation("a deck", "slides", "Q1", {"email": "a@b.c"}))
+    assert "usually takes under a minute" in said and "three minutes" not in said
+    html = (HERE.parent / "static" / "creations.html").read_text(encoding="utf8")
+    assert "Most take under a minute." in html and "a minute or two" not in html
+
+
 def test_making_one_does_not_ask_first_and_jev_knows_it():
     for name in ("make_creation", "change_creation", "list_my_creations"):
         assert agent_tools.is_write_tool(name) is False
