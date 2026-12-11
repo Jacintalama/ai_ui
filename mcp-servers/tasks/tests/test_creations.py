@@ -83,6 +83,24 @@ def test_it_is_told_not_to_size_every_svg_at_once():
         assert "never one rule for every svg" in told
 
 
+def test_it_is_told_not_to_name_the_person_who_asked():
+    """Live 2026-12-10: a chart said "figures provided by" and the asker's name."""
+    for kind in (page.PAGE, page.DATA, page.DESIGN, page.SLIDES):
+        assert "never name or credit the person who asked" in page.prompt(kind, "x")[0]["content"]
+
+
+@pytest.mark.parametrize("said,shown", [
+    ("<h1>Bean There \u2014 Live</h1>", "<h1>Bean There, Live</h1>"),
+    ("<p>Science class\u2014energy</p>", "<p>Science class, energy</p>"),
+    ("<p>Jan\u2013Mar</p>", "<p>Jan-Mar</p>"),
+    ("<p>Jan &ndash; Mar &mdash; Q1</p>", "<p>Jan - Mar, Q1</p>"),
+])
+def test_long_dashes_are_taken_out_of_what_is_made(said, shown):
+    """The prompt forbids them and the model still wrote them, live, twice."""
+    made = "<!doctype html><html><body>%s</body></html>" % said
+    assert page.html_from(made) == made.replace(said, shown)
+
+
 def test_the_title_is_read_from_the_page():
     assert page.title_in(DECK) == "Plan & Q1"
 
@@ -194,6 +212,21 @@ async def test_made_and_shown(monkeypatch, sql):
     await creations.make(CID, 2, page.SLIDES, "a deck", "")
     assert "status = 'ready'" in sql[0][0] and sql[0][1]["h"] == DECK
     assert "live_version = :n" in sql[1][0] and sql[1][1]["n"] == 2
+
+
+async def test_it_is_made_on_low_effort_with_a_smaller_reservation(monkeypatch, sql):
+    """Measured live 2026-12-11: half of every answer was hidden thinking.
+    Slides took 133 s thinking and 37 s without; a poster 82 s and 28 s."""
+    seen = {}
+
+    async def call_model(model, messages, **kw):
+        seen.update(kw)
+        return DECK
+    import fusion_engine
+    monkeypatch.setattr(fusion_engine, "call_model", call_model)
+    await creations.make(CID, 1, page.SLIDES, "a deck", "")
+    assert seen["effort"] == "low" and seen["max_tokens"] == 16000
+    assert "status = 'ready'" in sql[0][0]
 
 
 async def test_an_unusable_answer_is_asked_for_once_more(monkeypatch, sql):

@@ -217,3 +217,21 @@ async def test_synthesize_ignores_blank_answers():
         "q", [{"model": "a", "content": "real"}, {"model": "b", "content": "  "}],
         "claude-opus-4-8")])
     assert "nothing to cross-check" in out.lower()
+
+
+@pytest.mark.asyncio
+async def test_call_model_anthropic_effort_is_sent_only_when_asked():
+    bodies = []
+
+    def handler(request):
+        import json
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "ok"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await fe.call_model("claude-sonnet-5", [{"role": "user", "content": "q"}],
+                            max_tokens=10, timeout_s=5, client=client, effort="low")
+        await fe.call_model("claude-sonnet-5", [{"role": "user", "content": "q"}],
+                            max_tokens=10, timeout_s=5, client=client)
+    assert bodies[0]["output_config"] == {"effort": "low"}
+    assert "output_config" not in bodies[1]
