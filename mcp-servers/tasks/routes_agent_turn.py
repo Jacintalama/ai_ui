@@ -2553,6 +2553,9 @@ async def _chat_events(body: ChatIn, x_internal_secret: str):
             item = await queue.get()
             if item is done:
                 break
+            if isinstance(item, agent_progress.Shown):
+                yield {"event": "artifact", "data": json.dumps({"line": str(item)})}
+                continue
             yield {"event": "status", "data": json.dumps({"line": str(item)})}
         reply = await task
     except Exception:                                       # noqa: BLE001

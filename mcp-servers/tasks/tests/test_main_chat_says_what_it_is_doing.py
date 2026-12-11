@@ -772,3 +772,25 @@ def test_a_new_subject_replaces_what_is_held(monkeypatch):
     _jev_returns(monkeypatch, ["gmail"])
     picked = asyncio.run(rt._tool_pick(_body("check my inbox"), "check my inbox"))
     assert picked == ["gmail"] and stored == ["gmail"]
+
+
+def test_a_creation_is_sent_as_its_own_event_before_the_reply(monkeypatch):
+    line = "[aiui-artifact]: #creation/528f5422-5dea-4c5a-8638-8e919a01109b.2"
+
+    async def inner(body, secret):
+        agent_progress.say("Reading Creations...")
+        agent_progress.show(line)
+        return {"turns": [{"agent": None, "answer": "ok", "notes": []}], "status": ""}
+
+    events = _events(monkeypatch, inner)
+    assert [e for e, _ in events] == ["status", "artifact", "reply"]
+    assert events[1][1] == {"line": line}
+
+
+def test_show_is_silent_with_nobody_listening_and_never_raises():
+    agent_progress.show("[aiui-artifact]: #creation/x.1")
+
+    def explode(item):
+        raise RuntimeError("socket gone")
+    with agent_progress.reporting_to(explode):
+        agent_progress.show("[aiui-artifact]: #creation/x.1")

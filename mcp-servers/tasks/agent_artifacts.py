@@ -44,6 +44,16 @@ def declared_this_turn(convo) -> list[str]:
     return found
 
 
+def creations_in(text) -> list[str]:
+    """The creation lines in one tool result, in order, once each."""
+    found: list[str] = []
+    for match in LINE.finditer(text if isinstance(text, str) else ""):
+        line = match.group(0).strip()
+        if line.startswith("[aiui-artifact]: #creation/") and line not in found:
+            found.append(line)
+    return found
+
+
 def carried(answer: str, convo) -> str:
     """The answer with any line it should carry and does not.
 
