@@ -15,6 +15,7 @@ Sync tests around asyncio.run, matching test_trust_headers: this package has
 no async plugin configured.
 """
 import asyncio
+import gzip
 import os
 import sys
 
@@ -196,6 +197,21 @@ def test_an_ordinary_body_is_still_returned_whole(monkeypatch):
         assert response.status_code == 200
 
     asyncio.run(check())
+
+
+def test_buffered_reply_preserves_compressed_bytes(monkeypatch):
+    payload = gzip.compress(b'{"message":"Your CSV report is ready"}')
+
+    def handler(request):
+        return httpx.Response(200, headers={"content-encoding": "gzip"},
+                              content=_stream(payload[:10], payload[10:]))
+
+    _use(monkeypatch, handler)
+    response = asyncio.run(main.forward_request(
+        _request(), "http://open-webui:8080", "/api/chat/completions", {}))
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.body == payload
+    assert int(response.headers["content-length"]) == len(payload)
 
 
 def test_an_ordinary_body_still_carries_every_set_cookie(monkeypatch):

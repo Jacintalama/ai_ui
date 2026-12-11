@@ -35,19 +35,16 @@ def run():
 
         fn = "/api/v1/functions/id/" + pipe_id
         pipe = (REPO / "open-webui-functions/auto_router_pipe.py").read_text(encoding="utf-8")
-        # These setup responses can contain the full pipe source. Ask for
-        # plain bytes on the administrative requests through the dev gateway.
-        plain = {"Accept-Encoding": "identity"}
-        api.post("/api/v1/functions/create", headers=plain, json={
+        api.post("/api/v1/functions/create", json={
             "id": pipe_id, "name": "CSV test", "content": pipe, "meta": {},
         }).raise_for_status()
         cleanup.callback(delete, fn + "/delete")
-        if not api.get(fn, headers=plain).raise_for_status().json()["is_active"]:
-            api.post(fn + "/toggle", headers=plain).raise_for_status()
+        if not api.get(fn).raise_for_status().json()["is_active"]:
+            api.post(fn + "/toggle").raise_for_status()
         model = pipe_id + ".auto"
         # With model access controls enabled, chat also needs an owned model
         # record. Installing the function alone only adds it to the model list.
-        api.post("/api/v1/models/create", headers=plain, json={
+        api.post("/api/v1/models/create", json={
             "id": model, "name": "CSV test", "base_model_id": None,
             "meta": {}, "params": {}, "access_grants": [], "is_active": True,
         }).raise_for_status()
@@ -56,7 +53,7 @@ def run():
             api.post("/api/v1/models/model/delete", json={"id": model}).raise_for_status()
 
         cleanup.callback(remove_model)
-        models = api.get("/api/models", headers=plain, params={"refresh": "true"}).raise_for_status().json()["data"]
+        models = api.get("/api/models", params={"refresh": "true"}).raise_for_status().json()["data"]
         assert model in {item["id"] for item in models}, "Test pipe was not available to Main Chat"
 
         upload = api.post("/api/v1/files/", params={"process": "false"},

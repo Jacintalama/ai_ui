@@ -418,22 +418,16 @@ async def forward_request(request: Request, backend_url: str, backend_path: str,
         return stream_through(client, response)
 
     try:
-        # The bytes the old client.request() call read for us. Everything
-        # below this line is the unchanged path.
-        await response.aread()
-
-        # Build response headers, properly handling multiple Set-Cookie headers
-        # httpx.Headers is a multi-dict, but FastAPI Response needs special handling
-        response_headers = {}
-        for key, value in response.headers.items():
-            # Skip hop-by-hop headers that shouldn't be forwarded
-            if key.lower() in ["transfer-encoding", "connection", "keep-alive"]:
-                continue
-            response_headers[key] = value
+        # Preserve the bytes described by Content-Encoding. aread() would
+        # decode them, breaking clients that then decode the forwarded body.
+        if response.headers.get("content-encoding"):
+            content = b"".join([chunk async for chunk in response.aiter_raw()])
+        else:
+            content = await response.aread()
 
         # Create the response
         fastapi_response = Response(
-            content=response.content,
+            content=content,
             status_code=response.status_code,
             media_type=response.headers.get("content-type")
         )
