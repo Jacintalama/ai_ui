@@ -41,6 +41,8 @@ explanation and no code fence.
 - Design it well: one clear idea, a strong type scale with system fonts, a
   restrained palette that suits the subject, generous space, good contrast.
   No small label above a title, no purple to blue gradients, no emoji as icons, no em dashes.
+- Write it as the person's own: never name or credit the person who asked,
+  and no "made by" or "figures provided by" lines.
 """
 
 _SLIDES = """This is a PRESENTATION.
@@ -131,7 +133,16 @@ def prompt(kind: str, ask: str, current: str = "", complaint: str = "") -> list[
     return [{"role": "system", "content": system}, {"role": "user", "content": said}]
 
 
-html_from = light_build.html_from
+_EM = re.compile(r"\s*(?:\u2014|&mdash;|&#8212;)\s*")
+_EN = re.compile(r"(\s*)(?:\u2013|&ndash;|&#8211;)(\s*)")
+
+
+def html_from(text: str) -> str:
+    """The page in an answer, with no long dashes: the prompt forbids them
+    and the model still wrote them (live, 2026-12-10 and 11)."""
+    html = light_build.html_from(text)
+    html = _EM.sub(", ", html)
+    return _EN.sub(lambda m: " - " if m.group(1) or m.group(2) else "-", html)
 
 _SLIDE = re.compile(r"<section\b[^>]*\bclass\s*=\s*[\"'][^\"']*\bslide\b", re.I)
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)

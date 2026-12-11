@@ -22,7 +22,13 @@ import creation_page as page
 logger = logging.getLogger("creations")
 
 MODEL = os.environ.get("CREATION_MODEL", "") or "claude-sonnet-5"
-MAX_TOKENS = int(os.environ.get("CREATION_MAX_TOKENS", "24000"))
+#: What the gateway holds back from the credit while a call runs. Without
+#: thinking the largest deck measured was about 5,000 tokens.
+MAX_TOKENS = int(os.environ.get("CREATION_MAX_TOKENS", "16000"))
+#: Measured live 2026-12-11: about half of every answer was hidden thinking.
+#: On low, slides took 37 s instead of 133 s and a poster 28 s instead of 82 s,
+#: and both looked as good.
+EFFORT = os.environ.get("CREATION_EFFORT", "low")
 TIMEOUT_S = float(os.environ.get("CREATION_TIMEOUT_S", "300"))
 
 MAX_PER_PERSON = 100
@@ -183,7 +189,8 @@ async def _ask_model(messages: list[dict]) -> str:
     import fusion_engine
     async with httpx.AsyncClient() as client:
         return await fusion_engine.call_model(MODEL, messages, max_tokens=MAX_TOKENS,
-                                              timeout_s=TIMEOUT_S, client=client)
+                                              timeout_s=TIMEOUT_S, client=client,
+                                              effort=EFFORT or None)
 
 
 async def make(cid: str, n: int, kind: str, ask: str, current: str) -> None:

@@ -90,7 +90,8 @@ def _anthropic_key() -> str:
 
 
 async def call_model(model_id: str, messages: list[dict], *, max_tokens: int,
-                     timeout_s: float, client: httpx.AsyncClient) -> str:
+                     timeout_s: float, client: httpx.AsyncClient,
+                     effort: str | None = None) -> str:
     """One model's answer as text. Raises KeyError (unknown model) or
     httpx.HTTPError / RuntimeError on a bad response."""
     spec = PROVIDER_REGISTRY[model_id]  # KeyError = unknown
@@ -117,6 +118,8 @@ async def call_model(model_id: str, messages: list[dict], *, max_tokens: int,
     body = {"model": spec.api_model, "max_tokens": max_tokens, "messages": conv}
     if system:
         body["system"] = system
+    if effort:
+        body["output_config"] = {"effort": effort}
     r = await client.post(anthropic_gateway.messages_url(), json=body,
                           headers=anthropic_gateway.headers(),
                           timeout=timeout_s)
