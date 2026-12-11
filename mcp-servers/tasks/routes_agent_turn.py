@@ -1956,6 +1956,18 @@ def _assistant_failed(answer: str) -> bool:
                           AGENT_ON_CALLBACK_MODEL))
 
 
+async def _names_a_creation(email: str, text: str) -> bool:
+    """The message names one of this person's creations by its title. A
+    failed read names nothing: the turn goes on as Jev picked it."""
+    try:
+        import creations
+        rows = await creations.list_for(email)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not read creations for the tool pick", exc_info=True)
+        return False
+    return agent_routing.names_a_creation(text, [r.get("title") for r in rows])
+
+
 async def _tool_pick(body: ChatIn, text: str) -> list[str] | None:
     """The tools Jev is sure this message needs for the assistant: a list
     (maybe empty) or None when the assistant is off, the message is a
@@ -1990,6 +2002,10 @@ async def _tool_pick(body: ChatIn, text: str) -> list[str] | None:
             picked = list(picked) + ["automations"]
         if (picked is not None and "creations" in tools
                 and "creations" not in picked and agent_routing.wants_creation(text)):
+            picked = list(picked) + ["creations"]
+        if (picked is not None and "creations" in tools
+                and "creations" not in picked
+                and await _names_a_creation(body.user_email, text)):
             picked = list(picked) + ["creations"]
         pin_key = _tools_pin_key(body.chat_id, body.user_email)
         if picked:
