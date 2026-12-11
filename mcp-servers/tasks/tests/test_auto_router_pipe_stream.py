@@ -342,3 +342,38 @@ async def test_an_emitter_that_throws_cannot_cost_the_answer(mod, monkeypatch):
                                      "o@example.com", emit)
     assert answered is not None, "a dead status socket cost the whole answer"
     assert answered[0] == "Two unread."
+
+
+async def test_a_creation_is_written_into_the_reply_while_it_runs(mod, monkeypatch):
+    """2026-12-11: the creation was drawn only from the finished reply. The
+    line is written into the reply in progress, which Open WebUI saves, so
+    the page shows it with its loading screen at once. Nothing else is."""
+    line = "[aiui-artifact]: #creation/528f5422-5dea-4c5a-8638-8e919a01109b.1"
+    monkeypatch.setattr(mod.httpx, "AsyncClient", _streaming([
+        "event: artifact", "data: " + json.dumps({"line": line}), "",
+        "event: artifact", "data: " + json.dumps({"line": "<script>x</script>"}), "",
+        "event: artifact", "data: " + json.dumps({"line": "[aiui-artifact]: #build/abc"}), "",
+        "event: reply", "data: " + json.dumps(REPLY), "",
+    ]))
+    sent = []
+
+    async def emit(ev):
+        sent.append(ev)
+    out, _status = await mod.Pipe()._agents_first({"messages": _q("make slides")},
+                                                  "o@example.com", emit)
+    assert out == "Two unread."
+    assert sent == [{"type": "message", "data": {"content": line + "\n\n"}}]
+
+
+async def test_a_dead_socket_while_showing_costs_nothing(mod, monkeypatch):
+    line = "[aiui-artifact]: #creation/528f5422-5dea-4c5a-8638-8e919a01109b.1"
+    monkeypatch.setattr(mod.httpx, "AsyncClient", _streaming([
+        "event: artifact", "data: " + json.dumps({"line": line}), "",
+        "event: reply", "data: " + json.dumps(REPLY), "",
+    ]))
+
+    async def emit(ev):
+        raise RuntimeError("socket gone")
+    out, _status = await mod.Pipe()._agents_first({"messages": _q("make slides")},
+                                                  "o@example.com", emit)
+    assert out == "Two unread."

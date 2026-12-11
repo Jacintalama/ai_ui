@@ -201,6 +201,29 @@ def listening() -> bool:
     return _REPORT.get() is not None
 
 
+class Shown(str):
+    """Not a status line: a declaration the page acts on at once, the
+    `[aiui-artifact]` line of something a tool has just started."""
+
+
+def show(line: str) -> None:
+    """Put a creation on screen while the turn is still running.
+
+    2026-12-11: "when user creating something with main chat it didnt
+    show". The chat drew a creation only from the finished, saved reply,
+    and the reply comes after another model round, so the loading screen
+    appeared late or, when the reply was slow, never: it was already made.
+    The pipe writes this line into the reply the moment the tool returns.
+    Never raises, like `say`."""
+    report = _REPORT.get()
+    if report is None or not line:
+        return
+    try:
+        report(Shown(line))
+    except Exception:                                       # noqa: BLE001
+        logger.debug("an artifact could not be shown", exc_info=True)
+
+
 def say(line: str) -> None:
     """Say one thing, if anybody is listening. Never raises.
 

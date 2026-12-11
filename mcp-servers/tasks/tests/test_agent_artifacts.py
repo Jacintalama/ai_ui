@@ -92,3 +92,12 @@ def test_the_main_chat_turn_gets_the_line_and_a_bot_turn_does_not(monkeypatch):
     assert agent_runner._finished(SAID, convo) == SAID
     with agent_activity.main_chat():
         assert agent_runner._finished(SAID, convo) == SAID + "\n\n" + BUILD
+
+
+def test_only_creation_lines_are_shown_early_once_each():
+    creation = "[aiui-artifact]: #creation/528f5422-5dea-4c5a-8638-8e919a01109b.3"
+    text = "Making it.\n\n%s\n%s\n%s\n[aiui-artifact]: #creation/bad id" % (creation, BUILD, creation)
+    import agent_artifacts
+    assert agent_artifacts.creations_in(text) == [creation]
+    assert agent_artifacts.creations_in(None) == []
+    assert agent_artifacts.creations_in({"not": "text"}) == []

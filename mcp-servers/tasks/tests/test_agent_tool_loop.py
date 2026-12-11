@@ -691,3 +691,32 @@ async def test_when_it_cannot_be_checked_it_is_still_asked_about():
                 tool_ids=[], user_email="owner@example.com",
                 tool_mode=agent_access.MODE_ASK)
     ex.assert_not_awaited()
+
+
+async def test_a_creation_is_shown_the_moment_its_tool_returns():
+    """2026-12-11: the chat drew a creation only from the finished reply,
+    after another model round, so its loading screen came late or never.
+    The line goes to the listener before the next model call, even when the
+    result is long enough to be shortened."""
+    import agent_progress
+    line = "[aiui-artifact]: #creation/528f5422-5dea-4c5a-8638-8e919a01109b.1"
+    heard, posts = [], []
+
+    async def fake_post(payload, token, timeout=None):
+        posts.append(len(heard))
+        if len(posts) == 1:
+            return _reply(calls=[_tool_call("make_creation")])
+        return _reply(content="Making it now.")
+
+    result = "y" * (agent_runner.TOOL_RESULT_EXCERPT_CHARS + 50) + "\n\n" + line
+    with agent_progress.reporting_to(heard.append), \
+         patch.object(agent_runner, "_post_chat", new=fake_post), \
+         patch("agent_runner.execute_tool_call", new=AsyncMock(return_value=result)):
+        await agent_runner._chat(
+            token="t", model="agent-1", messages=[{"role": "user", "content": "q"}],
+            tool_ids=["creations"], user_email="owner@example.com",
+            tool_mode="read_only")
+
+    shown = [h for h in heard if isinstance(h, agent_progress.Shown)]
+    assert shown == [line]
+    assert posts == [0, 1], "shown before the second model call, not after"

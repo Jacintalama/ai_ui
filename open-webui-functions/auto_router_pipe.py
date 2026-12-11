@@ -32,6 +32,10 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 #: accident or because somebody told it to, which makes it text from a model
 #: and not ours to trust. Strip on the way out, append never.
 AIUI_TURNS_STRIP_RE = re.compile(r"<!--\s*aiui:turns\b[^>]*-->")
+# A creation's line as the service declares it (agent_artifacts.LINE), the
+# only thing `_show` will write into a reply in progress.
+AIUI_CREATION_LINE_RE = re.compile(
+    r"\[aiui-artifact\]: #creation/[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 
 #: Said when IO could not be reached at all, so this answer is the free
 #: model's alone and has none of the person's connected apps behind it.
@@ -455,6 +459,8 @@ class Pipe:
                             continue
                         if event == "status" and isinstance(parsed, dict):
                             await self._say(emit, str(parsed.get("line") or ""))
+                        elif event == "artifact" and isinstance(parsed, dict):
+                            await self._show(emit, str(parsed.get("line") or ""))
                         elif event == "reply" and isinstance(parsed, dict):
                             reply = parsed
                         elif event == "error":
@@ -477,6 +483,25 @@ class Pipe:
             return
         try:
             await self._emit(emit, line)
+        except Exception:                                   # noqa: BLE001
+            pass
+
+    async def _show(self, emit, line: str) -> None:
+        """Write a creation's line into the reply while it is still being
+        written, so the page shows it, with its loading screen, at once.
+
+        2026-12-11: the creation was drawn only from the finished reply,
+        which comes after another model round, so the person saw nothing
+        while it was made. Open WebUI saves a "message" event into the
+        reply as it arrives, and the page reads creations from there. The
+        line is a markdown link definition, so nothing shows as text; the
+        finished reply carries it too (agent_artifacts.carried). Only the
+        one kind of line, and never at the answer's expense.
+        """
+        if not emit or not AIUI_CREATION_LINE_RE.fullmatch(line or ""):
+            return
+        try:
+            await emit({"type": "message", "data": {"content": line + "\n\n"}})
         except Exception:                                   # noqa: BLE001
             pass
 

@@ -1184,6 +1184,9 @@ async def _chat(token: str, model: str, messages: list[dict],
                         and outcome.status == agent_activity.STEP_REFUSED
                         and label not in usage.refused):
                     usage.refused.append(label)
+                # A creation goes on screen now, not when the reply is done.
+                for line in agent_artifacts.creations_in(result):
+                    agent_progress.show(line)
                 if isinstance(result, str) and len(result) > TOOL_RESULT_EXCERPT_CHARS:
                     result = (
                         result[:TOOL_RESULT_EXCERPT_CHARS]
