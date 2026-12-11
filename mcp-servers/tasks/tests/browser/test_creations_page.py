@@ -39,6 +39,7 @@ class Site:
         self.page, self.kind, self.html, self.status = page, "slides", DECK, "ready"
         self.rows, self.saved, self.outside, self.deleted = [], [], [], False
         self.posted, self.order, self.data = [], [], {"n": "4"}
+        self.progress = None
         page.route("**/*", self.answer)
 
     def answer(self, route):
@@ -64,6 +65,7 @@ class Site:
                 "id": CID, "title": "Q1 plan", "kind": self.kind, "version": 1, "live_version": 1,
                 "status": self.status, "error": "It could not be made.",
                 "versions": [{"n": 1, "ask": "x", "status": self.status}],
+                "progress": self.progress if self.status == "making" else None,
                 "html": creation_page.wrap(self.kind, self.html, self.data)
                 if self.status == "ready" else ""})
         return route.fulfill(json={"creations": self.rows})
@@ -154,6 +156,43 @@ def test_the_wait_counts_from_when_it_was_asked_for(site):
     expect = playwright_api.expect
     expect(site.page.locator(".making .time")).to_contain_text("1:1")
     expect(site.page.locator(".making .step")).to_contain_text("Putting the slides together")
+
+
+def test_the_chat_sees_how_far_it_has_got(site):
+    """2026-12-11: "add advance loading ... so user doesnt confused". The
+    service says the stage and the characters written; the page shows it."""
+    site.status = "making"
+    site.progress = {"stage": "thinking", "chars": 0, "attempt": 1, "expect": 14000}
+    deck = site.go("?embed=1&id=%s&v=1" % CID)
+    expect = playwright_api.expect
+    busy = site.page.locator(".making")
+    expect(busy.locator(".step")).to_contain_text("Thinking it through")
+    expect(busy.locator(".steps li.now")).to_have_text("Thinking it through")
+    expect(busy.locator(".meter")).to_have_class("meter wait")
+
+    site.progress = {"stage": "writing", "chars": 7000, "attempt": 1, "expect": 14000}
+    expect(busy.locator(".step")).to_contain_text("Writing the slides, 50%", timeout=5000)
+    expect(busy.locator(".steps li.done")).to_have_text(["Thinking it through"])
+    expect(busy.locator(".steps li.now")).to_have_text("Writing the slides")
+    expect(busy.locator(".meter")).to_have_attribute("aria-valuenow", "50")
+    expect(busy.locator(".bone.on")).to_have_count(3)
+    expect(busy.locator(".bone.at")).to_have_count(1)
+
+    site.progress = {"stage": "checking", "chars": 14100, "attempt": 1, "expect": 14000}
+    expect(busy.locator(".step")).to_contain_text("Checking it", timeout=5000)
+    expect(busy.locator(".steps li.done")).to_have_count(2)
+    expect(busy.locator(".bone.on")).to_have_count(5)
+
+    site.status = "ready"
+    expect(deck.get_by_text("Slide 1")).to_be_visible(timeout=5000)
+    expect(busy).to_have_count(0)
+
+
+def test_a_second_try_is_said_plainly(site):
+    site.status = "making"
+    site.progress = {"stage": "thinking", "chars": 0, "attempt": 2, "expect": 14000}
+    site.go("?embed=1&id=%s&v=1" % CID)
+    playwright_api.expect(site.page.locator(".making .step")).to_contain_text("trying again")
 
 
 def test_one_being_made_has_a_beating_dot_in_the_list(site):

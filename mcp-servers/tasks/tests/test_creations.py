@@ -239,6 +239,60 @@ async def test_it_is_made_on_low_effort_with_a_smaller_reservation(monkeypatch, 
     assert "status = 'ready'" in sql[0][0]
 
 
+async def test_how_far_it_has_got_is_known_while_it_is_made(monkeypatch, sql):
+    """2026-12-11: the chat showed a clock and a promise. The answer is
+    streamed now, so the page is told the stage and the characters written."""
+    seen = []
+
+    async def call_model(model, messages, **kw):
+        seen.append(creations.progress(CID, 3))
+        kw["on_text"](0)
+        kw["on_text"](7000)
+        seen.append(creations.progress(CID, 3))
+        return DECK
+    import fusion_engine
+    monkeypatch.setattr(fusion_engine, "call_model", call_model)
+    await creations.make(CID, 3, page.SLIDES, "a deck", "")
+    assert seen[0] == {"stage": "thinking", "chars": 0, "attempt": 1, "expect": 14000}
+    assert seen[1]["stage"] == "writing" and seen[1]["chars"] == 7000
+    assert creations.progress(CID, 3) is None and "status = 'ready'" in sql[0][0]
+
+
+async def test_a_second_try_starts_its_count_again(monkeypatch, sql):
+    seen = []
+
+    async def ask(messages):
+        seen.append(creations.progress(CID, 1))
+        return "sorry" if len(seen) == 1 else DECK
+    monkeypatch.setattr(creations, "_ask_model", ask)
+    await creations.make(CID, 1, page.SLIDES, "a deck", "")
+    assert [(x["stage"], x["attempt"], x["chars"]) for x in seen] == [
+        ("thinking", 1, 0), ("thinking", 2, 0)]
+    assert creations.progress(CID, 1) is None
+
+
+async def test_a_failure_leaves_no_progress_behind(monkeypatch, sql):
+    _answers(monkeypatch, RuntimeError("down"))
+    await creations.make(CID, 1, page.SLIDES, "a deck", "")
+    assert creations.progress(CID, 1) is None and creations._progress == {}
+
+
+def test_the_page_is_told_how_far_it_has_got(client, monkeypatch):
+    async def get(email, cid):
+        return {"id": CID, "title": "Q1", "kind": "slides", "live_version": 0, "data": None}
+
+    async def versions(cid):
+        return [{"n": 1, "ask": "a deck", "error": None, "status": "making",
+                 "created_at": "2026-12-11T01:00:00Z"}]
+    monkeypatch.setattr(creations, "get", get)
+    monkeypatch.setattr(creations, "versions", versions)
+    monkeypatch.setitem(creations._progress, (CID, 1),
+                        {"stage": "writing", "chars": 4200, "attempt": 1, "expect": 14000})
+    r = client.get("/api/tasks/creations/%s?v=1" % CID, headers=ME)
+    assert r.status_code == 200
+    assert r.json()["progress"] == {"stage": "writing", "chars": 4200, "attempt": 1, "expect": 14000}
+
+
 async def test_an_unusable_answer_is_asked_for_once_more(monkeypatch, sql):
     asked = _answers(monkeypatch, "sorry", DECK)
     await creations.make(CID, 1, page.SLIDES, "a deck", "")
@@ -338,7 +392,9 @@ def test_the_wait_it_promises_is_the_one_measured(monkeypatch):
     said = asyncio.run(tool.make_creation("a deck", "slides", "Q1", {"email": "a@b.c"}))
     assert "usually takes under a minute" in said and "three minutes" not in said
     html = (HERE.parent / "static" / "creations.html").read_text(encoding="utf8")
-    assert "Most take under a minute." in html and "a minute or two" not in html
+    # The page promises nothing now: it shows how far the writing has got.
+    assert "a minute or two" not in html and "Most take" not in html
+    assert "d.progress" in html
 
 
 def test_making_one_does_not_ask_first_and_jev_knows_it():

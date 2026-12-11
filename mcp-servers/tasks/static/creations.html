@@ -137,16 +137,44 @@
     .making .bone:nth-child(3) { width: 85%; animation-delay: .15s; }
     .making .bone:nth-child(4) { width: 70%; animation-delay: .3s; }
     .making .bone:nth-child(5) { width: 78%; animation-delay: .45s; }
-    .making .step { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 14px; }
+    .making .step { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--text); font-size: 14px; }
     .making .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus);
                    animation: beat 1s ease-in-out infinite; }
-    .making .time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .making .time { margin: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    /* With real progress: the sheet fills in as the words arrive. */
+    .making .sheet { position: relative; }
+    .making.live .bone { opacity: .45; transition: opacity .5s ease; }
+    .making.live .bone.on { opacity: 1; background: var(--border-2); animation: none; }
+    .making.live .bone.head.on { background: var(--muted); }
+    .making.live .bone.at { position: relative; }
+    .making.live .bone.at::after { content: ""; position: absolute; right: -6px; top: 0; bottom: 0; width: 2px;
+                                   background: var(--focus); animation: caret 1s steps(1) infinite; }
+    .making .meter { width: min(420px, 80%); height: 6px; border-radius: 3px; background: var(--hover);
+                     overflow: hidden; position: relative; }
+    .making .meter span { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px;
+                          background: var(--focus); transition: width 1.4s linear; }
+    .making .meter.wait span { width: 30%; transition: none; animation: slide 1.6s ease-in-out infinite; }
+    .making .steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px 18px; flex-wrap: wrap;
+                     justify-content: center; font-size: 13px; color: var(--muted); }
+    .making .steps li { display: flex; align-items: center; gap: 6px; }
+    .making .steps li::before { content: ""; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%;
+                                border: 1.5px solid var(--border-2); }
+    .making .steps li.now { color: var(--text); }
+    .making .steps li.now::before { border-color: var(--focus); border-right-color: transparent;
+                                    animation: spin .9s linear infinite; }
+    .making .steps li.done::before { content: "\2713"; border: 0; background: var(--focus); color: var(--bg);
+                                     font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; }
     @keyframes bone { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    @keyframes caret { 50% { opacity: 0; } }
+    @keyframes slide { from { left: -30%; } to { left: 100%; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes beat { 0%, 100% { opacity: .3; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
     .card .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
                 background: var(--focus); vertical-align: middle; animation: beat 1s ease-in-out infinite; }
     @media (prefers-reduced-motion: reduce) {
-      .making .bone, .making .dot, .card .dot { animation: none; }
+      .making .bone, .making .dot, .card .dot, .making .meter span, .making .steps li::before,
+      .making .bone.at::after { animation: none; transition: none; }
+      .making .meter.wait span { left: 35%; }
     }
     .change { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--border); }
     .change input { flex: 1; background: var(--surface); }
@@ -477,15 +505,22 @@
       }
 
       // ---- while it is being made ---------------------------------------
-      // A model writes the whole thing in one go, so there is no real progress
-      // to show. What is shown is honest about that: it is busy, how long it
-      // has been, and roughly what a model does in that time.
+      // The service streams the model's answer and says how much is written
+      // (`progress`), so the page shows real progress: which step it is on,
+      // how far through the writing, and the sheet filling in as it goes.
+      // With no progress known (an older service, or after a restart) it
+      // falls back to steps on the clock, and says that is all it is.
       var STEPS = {
         slides: ["Planning the slides", "Writing the words", "Choosing colours and layout", "Putting the slides together"],
         doc: ["Planning the document", "Writing it", "Laying it out"],
         sheet: ["Planning the columns", "Filling in the rows", "Adding the formulas"],
         whiteboard: ["Planning the board", "Writing the notes", "Placing them"],
         other: ["Planning it", "Writing it", "Styling it", "Putting it together"]
+      };
+      var WRITES = {
+        slides: "Writing the slides", doc: "Writing the document", sheet: "Filling in the sheet",
+        whiteboard: "Drawing the board", data: "Building the dashboard", design: "Designing it",
+        page: "Building the page"
       };
       var tick = 0;
 
@@ -496,47 +531,104 @@
         if (m) m.remove();
       }
 
+      function el(tag, cls, parent) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (parent) parent.appendChild(e);
+        return e;
+      }
+
       function busy(mine, d) {
-        var stage = $("stage"), m = stage.querySelector(".making");
-        if (m && m.creation === mine) return;
-        stopMaking();
+        var m = $("stage").querySelector(".making");
+        if (!m || m.creation !== mine) {
+          stopMaking();
+          m = drawBusy(mine, d);
+        }
+        var p = d.progress || null;
+        if (p && p.chars && !m.firstAt) m.firstAt = { t: Date.now(), chars: p.chars };
+        if (p && (!p.chars || p.stage !== "writing")) m.firstAt = null;
+        m.progress = p;
+        m.show();
+      }
+
+      function drawBusy(mine, d) {
         var v = (d.versions || []).filter(function (x) { return x.n === d.version; })[0];
         var began = v && Date.parse(v.created_at);
         if (!began || began > Date.now()) began = Date.now();
-        var steps = STEPS[d.kind] || STEPS.other;
-        m = document.createElement("div");
-        m.className = "making";
+        var clockSteps = STEPS[d.kind] || STEPS.other;
+        var m = el("div", "making");
         m.creation = mine;
-        var sheet = document.createElement("div");
-        sheet.className = "sheet" + (d.kind === "slides" ? "" : " tall");
-        ["bone head", "bone", "bone", "bone", "bone"].forEach(function (c) {
-          var b = document.createElement("span");
-          b.className = c;
-          sheet.appendChild(b);
-        });
-        var step = document.createElement("p"), dot = document.createElement("span"), words = document.createElement("span");
-        step.className = "step";
+        var sheet = el("div", "sheet" + (d.kind === "slides" ? "" : " tall"), m);
+        var bones = ["bone head", "bone", "bone", "bone", "bone"].map(function (c) { return el("span", c, sheet); });
+        var meter = el("div", "meter wait", m);
+        meter.setAttribute("role", "progressbar");
+        meter.setAttribute("aria-label", "Progress");
+        meter.setAttribute("aria-valuemin", "0");
+        meter.setAttribute("aria-valuemax", "100");
+        var fill = el("span", "", meter);
+        var step = el("p", "step", m);
         step.setAttribute("role", "status");
-        dot.className = "dot";
-        step.appendChild(dot);
-        step.appendChild(words);
-        var time = document.createElement("p");
-        time.className = "time";
-        m.appendChild(sheet);
-        m.appendChild(step);
-        m.appendChild(time);
-        stage.appendChild(m);
-        function show() {
+        el("span", "dot", step);
+        var words = el("span", "", step);
+        var list = el("ol", "steps", m);
+        var items = ["Thinking it through", WRITES[d.kind] || "Writing it", "Checking it", "Showing it"]
+          .map(function (t) { var li = el("li", "", list); li.textContent = t; return li; });
+        var time = el("p", "time", m);
+        $("stage").appendChild(m);
+
+        m.show = function () {
           var s = Math.max(0, Math.floor((Date.now() - began) / 1000));
-          // About 15 seconds a step; past the last, say it plainly.
-          var said = s >= 120 ? "Taking longer than usual, still working" :
-            steps[Math.min(steps.length - 1, Math.floor(s / 15))];
+          var clock = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+          var p = m.progress, said, f = 0, at = 0, extra = "";
+          if (!p) {
+            m.className = "making";
+            meter.className = "meter wait";
+            meter.removeAttribute("aria-valuenow");
+            list.hidden = true;
+            said = s >= 120 ? "Taking longer than usual, still working" :
+              clockSteps[Math.min(clockSteps.length - 1, Math.floor(s / 15))];
+          } else {
+            m.className = "making live";
+            list.hidden = false;
+            if (p.stage === "checking") { f = 1; at = 2; said = "Checking it, nearly there"; }
+            else if (p.stage === "writing") {
+              f = Math.min(0.95, p.chars / (p.expect || 10000));
+              at = 1;
+              said = (WRITES[d.kind] || "Writing it") + ", " + Math.round(f * 100) + "%";
+              extra = left(m.firstAt, p, f);
+            } else if (p.stage === "waiting") {
+              at = -1;
+              said = "Waiting for a free spot, others are being made";
+            } else {
+              said = p.attempt > 1 ? "The first try did not come out right, trying again" : "Thinking it through";
+            }
+            meter.className = (p.stage === "writing" || p.stage === "checking") ? "meter" : "meter wait";
+            fill.style.width = meter.className === "meter" ? Math.round(f * 100) + "%" : "";
+            if (meter.className === "meter") meter.setAttribute("aria-valuenow", String(Math.round(f * 100)));
+            else meter.removeAttribute("aria-valuenow");
+            items.forEach(function (li, i) { li.className = i < at ? "done" : i === at ? "now" : ""; });
+            var on = p.stage === "checking" ? bones.length : Math.ceil(f * bones.length);
+            bones.forEach(function (b, i) {
+              b.classList.toggle("on", i < on);
+              b.classList.toggle("at", p.stage === "writing" && i === on - 1);
+            });
+          }
           if (words.textContent !== said) words.textContent = said;
-          time.textContent = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) +
-            " so far. Most take under a minute.";
-        }
-        show();
-        tick = setInterval(show, 1000);
+          time.textContent = clock + " so far" + extra;
+        };
+        tick = setInterval(function () { m.show(); }, 1000);
+        return m;
+      }
+
+      // Roughly how long the writing has left, from how fast it is going.
+      function left(first, p, f) {
+        if (f >= 0.9) return ", almost done";
+        if (!first) return "";
+        var secs = (Date.now() - first.t) / 1000, done = p.chars - first.chars;
+        if (secs < 3 || done < 300) return "";
+        var rest = Math.max(0, (p.expect || 10000) - p.chars) / (done / secs);
+        if (rest < 8) return ", almost done";
+        return ", about " + Math.ceil(rest / 5) * 5 + " seconds left";
       }
 
       function open(id, v) {
@@ -571,7 +663,7 @@
           if (d.status === "making") {
             $("said").textContent = "";
             busy(mine, d);
-            timer = setTimeout(function () { look(mine); }, 3000);
+            timer = setTimeout(function () { look(mine); }, 1500);
             return;
           }
           stopMaking();

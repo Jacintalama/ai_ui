@@ -9,6 +9,7 @@ Design: docs/superpowers/specs/2026-12-08-creations-design.md
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -44,6 +45,17 @@ NOT_MADE = "It could not be made this time. Ask for it again."
 
 _slots = asyncio.Semaphore(4)
 _running: set = set()
+
+#: How far each one being made has got, by (id, version), so the page can
+#: show real progress rather than a clock. Kept in this process only: the
+#: making runs here too, and a restart loses both together.
+_progress: dict[tuple[str, int], dict] = {}
+_writing: contextvars.ContextVar = contextvars.ContextVar("creation_writing", default=None)
+#: About how many characters each kind comes to, measured 2026-12-11 on
+#: every version made so far (the median, rounded up). Only for the bar:
+#: it never goes past 95% on this guess alone.
+EXPECT = {page.SLIDES: 14000, page.PAGE: 12500, page.DESIGN: 11000, page.DATA: 8000,
+          page.DOC: 1500, page.SHEET: 700, page.BOARD: 2500}
 
 
 class Refused(Exception):
@@ -184,24 +196,57 @@ def _spawn(coro) -> None:
     task.add_done_callback(_running.discard)
 
 
+def progress(cid: str, n: int) -> dict | None:
+    """Where version n is: {"stage", "chars", "expect", "attempt"}, or None
+    when nothing here is making it. Stages: waiting (for a free slot),
+    thinking (asked, nothing written yet), writing, checking."""
+    got = _progress.get((cid, n))
+    return dict(got) if got else None
+
+
+def _wrote(key: tuple[str, int], chars: int) -> None:
+    p = _progress.get(key)
+    if p is None:
+        return
+    p["chars"] = chars
+    if chars and p["stage"] == "thinking":
+        p["stage"] = "writing"
+
+
 async def _ask_model(messages: list[dict]) -> str:
     """One model call. A seam."""
     import fusion_engine
+    key = _writing.get()
+    extra = {"on_text": lambda chars: _wrote(key, chars)} if key else {}
     async with httpx.AsyncClient() as client:
         return await fusion_engine.call_model(MODEL, messages, max_tokens=MAX_TOKENS,
                                               timeout_s=TIMEOUT_S, client=client,
-                                              effort=EFFORT or None)
+                                              effort=EFFORT or None, **extra)
+
+
+def _stage(key: tuple[str, int], stage: str, **more) -> None:
+    p = _progress.get(key)
+    if p is not None:
+        p.update(stage=stage, **more)
 
 
 async def make(cid: str, n: int, kind: str, ask: str, current: str) -> None:
     """Write version n and say how it went. Never raises."""
+    key = (cid, n)
+    _progress[key] = {"stage": "waiting", "chars": 0, "attempt": 1,
+                      "expect": EXPECT.get(kind, 10000)}
+    _writing.set(key)
     try:
         async with _slots:
+            _stage(key, "thinking")
             html = page.html_from(await _ask_model(page.prompt(kind, ask, current)))
+            _stage(key, "checking")
             wrong = page.problem(kind, html)
             if wrong:
+                _stage(key, "thinking", chars=0, attempt=2)
                 html = page.html_from(await _ask_model(
                     page.prompt(kind, ask, current, wrong)))
+                _stage(key, "checking")
                 wrong = page.problem(kind, html)
         if wrong:
             logger.warning("creation %s v%d: %s", cid, n, wrong)
@@ -221,6 +266,8 @@ async def make(cid: str, n: int, kind: str, ask: str, current: str) -> None:
             await _fail(cid, n)
         except Exception:                                   # noqa: BLE001
             logger.warning("creation %s: could not write that down", cid, exc_info=True)
+    finally:
+        _progress.pop(key, None)
 
 
 async def _fail(cid: str, n: int) -> None:
