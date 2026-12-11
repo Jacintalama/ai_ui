@@ -8,7 +8,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 import httpx
 
@@ -91,9 +91,14 @@ def _anthropic_key() -> str:
 
 async def call_model(model_id: str, messages: list[dict], *, max_tokens: int,
                      timeout_s: float, client: httpx.AsyncClient,
-                     effort: str | None = None) -> str:
+                     effort: str | None = None,
+                     on_text: Callable[[int], None] | None = None) -> str:
     """One model's answer as text. Raises KeyError (unknown model) or
-    httpx.HTTPError / RuntimeError on a bad response."""
+    httpx.HTTPError / RuntimeError on a bad response.
+
+    With `on_text`, an Anthropic model's answer is streamed and `on_text` is
+    called with the number of characters written so far, so a caller can
+    show real progress. The answer returned is the same either way."""
     spec = PROVIDER_REGISTRY[model_id]  # KeyError = unknown
     if spec.provider == "openai":
         body = {"model": spec.api_model, "messages": messages}
@@ -120,12 +125,57 @@ async def call_model(model_id: str, messages: list[dict], *, max_tokens: int,
         body["system"] = system
     if effort:
         body["output_config"] = {"effort": effort}
+    if on_text is not None:
+        return await _stream_anthropic(body, timeout_s, client, on_text)
     r = await client.post(anthropic_gateway.messages_url(), json=body,
                           headers=anthropic_gateway.headers(),
                           timeout=timeout_s)
     r.raise_for_status()
     parts = r.json().get("content", [])
     return "".join(p.get("text", "") for p in parts if p.get("type") == "text")
+
+
+async def _stream_anthropic(body: dict, timeout_s: float, client: httpx.AsyncClient,
+                            on_text: Callable[[int], None]) -> str:
+    """The same call as a stream: the text, with `on_text(chars so far)` as it
+    arrives and `on_text(0)` once the model starts. A progress hook that
+    fails never fails the answer."""
+    def tell(n: int) -> None:
+        try:
+            on_text(n)
+        except Exception:  # noqa: BLE001 - progress is a nicety
+            logger.debug("progress hook failed", exc_info=True)
+
+    text: list[str] = []
+    written = 0
+    async with client.stream("POST", anthropic_gateway.messages_url(),
+                             json={**body, "stream": True},
+                             headers=anthropic_gateway.headers(),
+                             timeout=timeout_s) as r:
+        if r.status_code >= 400:
+            await r.aread()
+            r.raise_for_status()
+        async for line in r.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            try:
+                event = json.loads(line[5:])
+            except ValueError:
+                continue
+            kind = event.get("type")
+            if kind == "error":
+                raise RuntimeError("model stream error: %s"
+                                   % str(event.get("error"))[:200])
+            if kind == "message_start":
+                tell(0)
+            elif kind == "content_block_delta":
+                delta = event.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    piece = delta.get("text") or ""
+                    text.append(piece)
+                    written += len(piece)
+                    tell(written)
+    return "".join(text)
 
 
 FUSION_TIMEOUT_S = float(os.environ.get("FUSION_TIMEOUT_S", "120"))

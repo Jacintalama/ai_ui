@@ -235,3 +235,56 @@ async def test_call_model_anthropic_effort_is_sent_only_when_asked():
                             max_tokens=10, timeout_s=5, client=client)
     assert bodies[0]["output_config"] == {"effort": "low"}
     assert "output_config" not in bodies[1]
+
+
+def _sse(*events):
+    import json
+    return "".join("event: %s\ndata: %s\n\n" % (e["type"], json.dumps(e)) for e in events)
+
+
+@pytest.mark.asyncio
+async def test_call_model_streams_and_counts_what_is_written():
+    """Creations shows real progress: the answer is streamed, thinking is not
+    counted as written, and the text is the same as without a stream."""
+    bodies, counts = [], []
+    stream = _sse(
+        {"type": "message_start", "message": {}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm"}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "<html>"}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "</html>"}},
+        {"type": "message_stop"})
+
+    def handler(request):
+        import json
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        got = await fe.call_model("claude-sonnet-5", [{"role": "user", "content": "q"}],
+                                  max_tokens=10, timeout_s=5, client=client,
+                                  on_text=counts.append)
+    assert got == "<html></html>"
+    assert bodies[0]["stream"] is True
+    assert counts == [0, 6, 13]
+
+
+@pytest.mark.asyncio
+async def test_call_model_stream_errors_are_raised_and_a_bad_hook_is_not():
+    def boom(n):
+        raise ValueError("hook")
+
+    def handler(request):
+        return httpx.Response(200, text=_sse(
+            {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ok"}},
+            {"type": "error", "error": {"type": "overloaded_error"}}))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(RuntimeError, match="overloaded"):
+            await fe.call_model("claude-sonnet-5", [{"role": "user", "content": "q"}],
+                                max_tokens=10, timeout_s=5, client=client, on_text=boom)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda r: httpx.Response(402, json={"error": "credits"}))) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await fe.call_model("claude-sonnet-5", [{"role": "user", "content": "q"}],
+                                max_tokens=10, timeout_s=5, client=client, on_text=len)

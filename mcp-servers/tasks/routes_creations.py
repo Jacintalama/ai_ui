@@ -98,6 +98,8 @@ async def read_one(cid: str, v: int = 0,
             "error": (this["error"] or creations.LOST) if failed else "",
             "versions": [{"n": x["n"], "ask": x["ask"][:120], "status": x["status"],
                           "created_at": x["created_at"]} for x in known],
+            "progress": (creations.progress(cid, n)
+                         if this["status"] == creations.MAKING else None),
             "html": html}
 
 
