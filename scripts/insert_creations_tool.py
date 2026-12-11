@@ -51,7 +51,7 @@ names = sorted(s["name"] for s in after["specs"])
 print("updated" if there else "created", names)
 print("grants:", [(g["principal_type"], g["principal_id"], g["permission"])
                   for g in after.get("access_grants") or []])
-if not {"make_creation", "change_creation", "list_my_creations"} <= set(names):
+if not {"make_creation", "make_github_pr_report", "change_creation", "list_my_creations"} <= set(names):
     sys.exit("the specs do not have every method")
 if not after.get("access_grants"):
     sys.exit("nobody can read it: the grants were not kept")

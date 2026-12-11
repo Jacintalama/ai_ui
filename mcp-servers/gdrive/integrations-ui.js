@@ -7696,7 +7696,7 @@
     box.style.cssText = 'margin:.5rem 0 1rem 3.75rem;max-width:46rem;'
       + 'border:1px solid rgba(127,127,127,.3);border-radius:10px;overflow:hidden;';
     var frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads');
     frame.setAttribute('allow', 'fullscreen');
     frame.title = 'Creation';
     frame.src = '/tasks/static/creations.html?embed=1&id=' + at[0] + '&v=' + at[1];

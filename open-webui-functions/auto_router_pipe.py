@@ -13,10 +13,12 @@ description: One "Auto" model that reads your question and routes it to the best
 # result. The routing logic is kept in plain, tested functions (see
 # tests/test_auto_router_pipe.py) so it can be verified without a key or network.
 
+import asyncio
 import json
 import os
 import re
 import time
+from urllib.parse import quote
 from typing import Any, AsyncIterator, Callable, Optional, Union
 
 import httpx
@@ -204,6 +206,32 @@ RULES = {
         "reason", "reasoning", "step by step", "how many", "what is the value",
     ],
 }
+
+
+def _csv_report_kind(text: str) -> str:
+    simple = re.fullmatch(r"\s*(?:please\s+)?(?:make|create|build|generate|show|give)\s+"
+                          r"(?:me\s+)?(?:a\s+)?(?:dashboard|report|chart|graph|slides|deck|presentation)"
+                          r"[.!?\s]*", text, re.I)
+    if not simple and not re.search(r"\b(csv|attached file|uploaded file)\b", text, re.I):
+        return ""
+    if not re.search(r"\b(make|create|build|generate|turn|convert|show|give|visualize)\b", text, re.I):
+        return ""
+    if re.search(r"\b(slides?|presentation|deck)\b", text, re.I):
+        return "slides"
+    return "data" if re.search(r"\b(dashboards?|reports?|charts?|graphs?)\b", text, re.I) else ""
+
+
+async def _owned_csv(file_id, user_id):
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    record = await Files.get_file_by_id_and_user_id(file_id, user_id)
+    if not record or not record.path or not record.filename.lower().endswith(".csv"):
+        return None
+    def read():
+        with open(Storage.get_file(record.path), "rb") as source:
+            return source.read(2 * 1024 * 1024 + 1)
+    return record.filename, await asyncio.to_thread(read)
 
 
 def _last_user_text(messages) -> str:
@@ -540,6 +568,46 @@ class Pipe:
                 out.append(m)
         return out
 
+    async def _csv_report(self, files, kind, user):
+        ids = []
+        for item in files:
+            if not isinstance(item, dict) or item.get("type") != "file":
+                continue
+            meta = item.get("file") or {}
+            name = item.get("name") or meta.get("filename") or ""
+            file_id = item.get("id") or meta.get("id")
+            if str(name).lower().endswith(".csv") and file_id and file_id not in ids:
+                ids.append(file_id)
+        if not ids:
+            return None
+        if len(ids) > 1:
+            return "Attach one CSV at a time so I can build the report from the right file."
+        if not user.get("id") or not user.get("email"):
+            return "Sign in to create a report from your CSV."
+        try:
+            attachment = await _owned_csv(ids[0], user["id"])
+            if not attachment:
+                return "I could not open your CSV. Please attach the file again."
+            name, raw = attachment
+            if len(raw) > 2 * 1024 * 1024:
+                return "Choose a CSV file of 2 MiB or less."
+            async with httpx.AsyncClient(timeout=30) as client:
+                reply = await client.post(self.valves.TASKS_URL.rstrip("/") + "/api/tasks/creations/from-csv",
+                                          params={"kind": kind}, content=raw, headers={
+                                              "Content-Type": "text/csv", "X-User-Email": user["email"],
+                                              "X-Csv-Filename": quote(name, safe="")})
+            if reply.is_success:
+                saved = reply.json()
+                return ("Your CSV row-count report is ready in Creations.\n\n"
+                        f"[aiui-artifact]: #creation/{saved['id']}.{saved['version']}")
+            if reply.status_code in (409, 413, 422):
+                detail = reply.json().get("detail")
+                if isinstance(detail, str):
+                    return detail
+        except (OSError, httpx.HTTPError, ValueError, KeyError):
+            pass
+        return "I could not create the CSV report. Try uploading the file in Creations."
+
     async def pipe(
         self,
         body: dict,
@@ -549,6 +617,13 @@ class Pipe:
         __metadata__: Optional[dict] = None,
         __task__: Optional[str] = None,
     ) -> Union[str, AsyncIterator[str]]:
+        files = (__metadata__ or {}).get("files") or []
+        if files and not __task__:
+            kind = _csv_report_kind(_last_user_text(body.get("messages") or []))
+            if kind:
+                result = await self._csv_report(files, kind, __user__ or {})
+                if result is not None:
+                    return result
         category = pick_category(body.get("messages") or [])
         key = self.valves.OPENROUTER_API_KEY or os.environ.get("OPENROUTER_API_KEY", "")
         if not key:

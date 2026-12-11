@@ -18,10 +18,13 @@
 <button type="button" data-add="row">Add row</button><button type="button" data-add="col">Add column</button><button type="button" data-add="undo">Undo</button></div>
 <div class="grid" tabindex="0" aria-label="Spreadsheet"></div>
 <script>(function(){
-var MAXR=1000,MAXC=26,rows=aiuiData().rows||[];
+var MAXR=1000,MAXC=26,data=aiuiData(),rows=data.rows||[];
 rows=rows.filter(Array.isArray).slice(0,MAXR).map(function(r){return r.slice(0,MAXC).map(function(c){return c==null?"":String(c)})});
 if(!rows.length)rows=[[""]];
-var nr=Math.min(MAXR,Math.max(rows.length+5,20)),nc=Math.min(MAXC,Math.max(8,1+Math.max.apply(null,rows.map(function(r){return r.length}))));
+var blank=rows.length===1&&rows[0].length<=1&&!rows[0][0];
+var nr=Math.min(MAXR,Math.max(rows.length,Number(data.rowCount)||0,blank?20:1));
+var width=Math.max.apply(null,rows.map(function(r){return r.length}));
+var nc=Math.min(MAXC,Math.max(width,Number(data.columnCount)||0,blank?8:1));
 var grid=document.querySelector(".grid"),fx=document.querySelector(".fx"),at=document.querySelector(".at");
 var R=0,C=0,cells=[],editing=null,past=[],cache={},busy={};
 function letter(c){return String.fromCharCode(65+c)}
@@ -39,6 +42,7 @@ function number(v){
 function isNum(v){if(typeof v==="number")return true;if(typeof v!=="string"||!v.trim())return false;try{return isFinite(number(v))}catch(e){return false}}
 function value(r,c){
   var k=r+","+c,t=raw(r,c);
+  if(t.charAt(0)==="'")return t.slice(1);
   if(t.charAt(0)!=="=")return t;
   if(k in cache){if(cache[k]instanceof Error)throw cache[k];return cache[k]}
   if(busy[k])fail("#LOOP");
@@ -118,7 +122,8 @@ function work(src){
   return v===""?0:v;
 }
 function shown(r,c){
-  var t=raw(r,c);if(t.charAt(0)!=="=")return{text:t,num:isNum(t)};
+  var t=raw(r,c);if(t.charAt(0)==="'")return{text:t.slice(1),num:false};
+  if(t.charAt(0)!=="=")return{text:t,num:isNum(t)};
   try{var v=value(r,c);
     if(typeof v==="number")return{text:String(Math.round(v*1e6)/1e6),num:true};
     return{text:v===true?"TRUE":v===false?"FALSE":String(v),num:isNum(v)};
@@ -136,7 +141,10 @@ function build(){
     var n=document.createElement("th");n.textContent=r+1;tr.appendChild(n);cells.push([]);
     for(c=0;c<nc;c++){var td=tr.insertCell();td.dataset.r=r;td.dataset.c=c;cells[r].push(td)}}
   grid.appendChild(tb);fill();
+  document.querySelector('[data-add="row"]').disabled=nr>=MAXR;
+  document.querySelector('[data-add="col"]').disabled=nc>=MAXC;
 }
+function keep(){aiuiKeep(JSON.stringify({rows:rows,rowCount:nr,columnCount:nc}))}
 function fill(){
   cache={};
   for(var r=0;r<nr;r++)for(var c=0;c<nc;c++){var s=shown(r,c),td=cells[r][c];
@@ -162,7 +170,7 @@ function put(list){
     rows[x[0]][x[1]]=x[2];
     if(x[0]>=nr)nr=x[0]+1;if(x[1]>=nc)nc=x[1]+1});
   if(!was.length)return[];
-  aiuiKeep(JSON.stringify({rows:rows}));
+  keep();
   if(nr>cells.length||nc>cells[0].length)build();else fill();
   return was;
 }
@@ -207,7 +215,13 @@ var fr=0,fc=0;fx.onfocus=function(){fr=R;fc=C};fx.onblur=function(){set([[fr,fc,
 document.querySelector(".aiui-tools").addEventListener("click",function(e){var b=e.target.closest("[data-add]");if(!b)return;
   if(b.dataset.add==="undo")return undo();
   if(b.dataset.add==="row"){nr=Math.min(MAXR,nr+1);R=nr-1}else{nc=Math.min(MAXC,nc+1);C=nc-1}
-  build();grid.focus();go(R,C)});
+  keep();build();grid.focus();go(R,C)});
 document.body.appendChild(document.querySelector(".aiui-tools"));document.body.appendChild(grid);
 build();
+// Save messages and this acknowledgement use the same window queue, in order.
+addEventListener("message",function(e){
+  if(e.source!==parent||!e.data||e.data.aiuiCreation!=="commit-sheet")return;
+  if(document.activeElement===fx||editing)document.activeElement.blur();
+  parent.postMessage({aiuiCreation:"sheet-committed",request:e.data.request},"*");
+});
 })();</script>

@@ -1990,6 +1990,18 @@ async def _tool_pick(body: ChatIn, text: str) -> list[str] | None:
         tools = await _every_tool_for(body.user_email)
         if not tools:
             return None
+        # This source and output are both explicit. Keep the ordinary Excel
+        # generator and app builder from competing for a connected report.
+        if "creations" in tools and agent_routing.wants_creation(text):
+            from creations import Refused
+            from github_pr_reports import from_ask
+            try:
+                report = from_ask(text, "page")
+            except Refused:
+                report = None
+            if report:
+                await _write_tools_pin(_tools_pin_key(body.chat_id, body.user_email), ["creations"])
+                return ["creations"]
         notes = await _own_notes(body.user_email, tools)
         picked = await (agent_jev.pick_tools(body.user_email, text, tools,
                                              context, notes=notes) if notes

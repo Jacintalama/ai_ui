@@ -208,6 +208,7 @@ READ_METHODS: frozenset[str] = frozenset({
     # Made in private, in the person's own Creations, and an older version is
     # one press away, so asking first would only be in the way (2026-12-08).
     "make_creation",
+    "make_github_pr_report",
     "change_creation",
     # The same fall-through: "status" is no kind of verb. Both only say how
     # something already started is getting on. Unpinned, saying yes to a

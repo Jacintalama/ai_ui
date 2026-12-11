@@ -84,6 +84,8 @@
     .ask label { display: block; font-weight: 600; margin-bottom: 8px; }
     .ask textarea { display: block; width: 100%; min-height: 76px; resize: vertical; }
     .ask .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    #csv-source { margin-top: 12px; }
+    #csv-file { max-width: 100%; padding: 5px; }
     .empty { flex: 1; display: flex; flex-direction: column; align-items: center;
              justify-content: center; gap: 8px; margin-top: 16px; padding: 32px 16px;
              text-align: center; border: 1px dashed var(--border-2); border-radius: 12px; }
@@ -198,8 +200,15 @@
       <h2 id="new-title">Make something new</h2>
       <div class="tiles" id="tiles"></div>
       <form class="ask" id="ask" hidden>
-        <label for="what" id="what-label"></label>
-        <textarea id="what" maxlength="8000"></textarea>
+        <div id="written-request">
+          <label for="what" id="what-label"></label>
+          <textarea id="what" maxlength="8000"></textarea>
+        </div>
+        <div id="csv-source" hidden>
+          <label for="csv-file">Build from a CSV file</label>
+          <input id="csv-file" type="file" accept=".csv,text/csv,text/tab-separated-values,.tsv">
+          <button type="button" id="csv-remove" hidden>Remove file</button>
+        </div>
         <p class="note" id="ask-note" role="alert" hidden></p>
         <div class="row">
           <button type="submit" class="main" id="make">Make it</button>
@@ -221,6 +230,7 @@
       <h2 id="title"></h2>
       <select id="versions" aria-label="Version" hidden></select>
       <button type="button" id="use" hidden>Use this version</button>
+      <button type="button" id="download" hidden>Download</button>
       <button type="button" id="full" hidden>Full screen</button>
       <button type="button" id="del" class="danger">Delete</button>
     </div>
@@ -241,16 +251,20 @@
       var now = null;      // {id, v, frame, live}
       var timer = null;
 
-      function call(method, path, body) {
+      function call(method, path, body, binary) {
         var h = { Accept: "application/json" };
-        if (body) h["Content-Type"] = "application/json";
+        var file = body instanceof File;
+        if (file) {
+          h["Content-Type"] = "text/csv";
+          h["X-Csv-Filename"] = encodeURIComponent(body.name);
+        } else if (body) h["Content-Type"] = "application/json";
         try {
           var token = localStorage.getItem("token");
           if (token) h.Authorization = "Bearer " + token;
         } catch (e) { /* storage blocked: the cookie still carries the session */ }
         return fetch(API + path, { method: method, headers: h, credentials: "same-origin",
-          body: body ? JSON.stringify(body) : undefined }).then(function (r) {
-            if (r.ok) return r.json();
+          body: file ? body : (body ? JSON.stringify(body) : undefined) }).then(function (r) {
+            if (r.ok) return binary ? r.blob() : r.json();
             var err = new Error("HTTP " + r.status);
             err.status = r.status;
             return r.json().catch(function () { return {}; }).then(function (d) {
@@ -303,8 +317,25 @@
       // ---- making something new ------------------------------------------
       var making = "";
 
+      function showCsvChoice() {
+        var file = $("csv-file").files[0];
+        $("written-request").hidden = !!file;
+        $("csv-remove").hidden = !file;
+        $("make").textContent = file ? "Create from CSV" : "Make it";
+        $("ask-note").hidden = true;
+      }
+      $("csv-file").onchange = showCsvChoice;
+      $("csv-remove").onclick = function () {
+        $("csv-file").value = "";
+        showCsvChoice();
+        $("what").focus();
+      };
+
       function choose(k) {
         making = k;
+        $("csv-file").value = "";
+        $("csv-source").hidden = k !== "data" && k !== "slides";
+        showCsvChoice();
         [].forEach.call($("tiles").children, function (b) { b.setAttribute("aria-pressed", String(b.dataset.kind === k)); });
         $("ask").hidden = !k;
         if (!k) return;
@@ -330,8 +361,16 @@
       });
 
       function make(what) {
+        var file = $("csv-file").files[0];
+        if (file && file.size > 2 * 1024 * 1024) {
+          $("ask-note").textContent = "Choose a CSV file of 2 MiB or less.";
+          $("ask-note").hidden = false;
+          return;
+        }
         $("make").disabled = $("blank").disabled = true;
-        call("POST", "", { kind: making, what: what }).then(function (d) {
+        var request = file ? call("POST", "/from-csv?kind=" + making, file)
+                           : call("POST", "", { kind: making, what: what });
+        request.then(function (d) {
           $("what").value = "";
           choose("");
           open(d.id, d.version);
@@ -343,7 +382,7 @@
       $("ask").onsubmit = function (e) {
         e.preventDefault();
         var what = $("what").value.trim();
-        if (what) make(what); else $("what").focus();
+        if (what || $("csv-file").files.length) make(what); else $("what").focus();
       };
       $("blank").onclick = function () { make(""); };
       $("cancel").onclick = function () { choose(""); };
@@ -646,6 +685,8 @@
         $("del").textContent = "Delete";
         $("title").textContent = "";
         $("versions").hidden = $("use").hidden = $("full").hidden = $("change").hidden = true;
+        $("download").hidden = true;
+        $("download").disabled = false;
         $("said").textContent = "Loading...";
         look(now);
       }
@@ -671,6 +712,11 @@
           $("said").textContent = "";
           $("full").textContent = d.kind === "slides" ? "Present" : "Full screen";
           $("full").hidden = !document.fullscreenEnabled;
+          mine.format = d.kind === "slides" ? "pptx" : d.kind === "sheet" ? "xlsx" : "";
+          if (mine.format) {
+            $("download").textContent = "Download " + mine.format.toUpperCase();
+            $("download").hidden = false;
+          }
           // It is code a model wrote. No allow-same-origin, ever: that is what
           // keeps it away from this person's login and chats.
           var f = document.createElement("iframe");
@@ -704,8 +750,14 @@
         $("use").hidden = embed || d.status !== "ready" || d.version === d.live_version;
       }
 
-      $("back").onclick = showList;
-      $("versions").onchange = function () { open(now.id, Number(this.value)); };
+      $("back").onclick = async function () {
+        var mine = now;
+        if (await flushEdits(mine) && now === mine) showList();
+      };
+      $("versions").onchange = async function () {
+        var mine = now, selected = Number(this.value);
+        if (await flushEdits(mine) && now === mine) open(mine.id, selected);
+      };
       $("use").onclick = function () {
         var mine = now;
         call("POST", "/" + mine.id + "/use", { version: mine.v }).then(function () {
@@ -728,6 +780,27 @@
         }).catch(function () { note("Full screen is not available here."); });
       };
 
+      $("download").onclick = async function () {
+        var mine = now, button = $("download"), label = button.textContent;
+        var filename = ($("title").textContent || "Creation").replace(/[<>:"/\\|?*]/g, "_") + "." + mine.format;
+        button.disabled = true;
+        button.textContent = "Preparing…";
+        note("");
+        try {
+          if (!await flushEdits(mine) || mine !== now) return;
+          var blob = await call("GET", "/" + encodeURIComponent(mine.id) + "/download?v=" + mine.v, null, true);
+          if (mine !== now) return;
+          var url = URL.createObjectURL(blob), link = document.createElement("a");
+          link.href = url; link.download = filename;
+          document.body.appendChild(link); link.click(); link.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+        } catch (e) {
+          if (mine === now) note(e.said || "The download could not be prepared. Try again.");
+        } finally {
+          if (mine === now) { button.disabled = false; button.textContent = label; }
+        }
+      };
+
       $("change").onsubmit = function (e) {
         e.preventDefault();
         var mine = now, wish = $("wish").value.trim();
@@ -735,7 +808,7 @@
         $("wish-go").disabled = true;
         note("");
         // What was just typed into it goes first, so the change starts from that.
-        new Promise(function (done) { setTimeout(done, 50); }).then(flush).then(function (ok) {
+        flushEdits(mine).then(function (ok) {
           if (ok === false) return;      // flush said why
           return call("POST", "/change", { which: mine.id, change: wish }).then(function (d) {
             $("wish").value = "";
@@ -747,30 +820,60 @@
       };
 
       // ---- what it remembers --------------------------------------------
-      var saving = null, saveTimer = null;
+      var saving = null, latestSave = null, saveTimer = null, writing = null;
+      var commitRequest = 0;
+
+      async function flushEdits(mine) {
+        if (mine && mine.format === "xlsx" && mine.frame) {
+          var source = mine.frame.contentWindow, request = ++commitRequest;
+          await new Promise(function (done) {
+            function finish() {
+              clearTimeout(timer);
+              removeEventListener("message", received);
+              done();
+            }
+            function received(e) {
+              if (e.source === source && e.data && e.data.aiuiCreation === "sheet-committed"
+                  && e.data.request === request) finish();
+            }
+            var timer = setTimeout(finish, 1500);
+            addEventListener("message", received);
+            source.postMessage({ aiuiCreation: "commit-sheet", request: request }, "*");
+          });
+        } else {
+          await new Promise(function (done) { setTimeout(done, 50); });
+        }
+        return flush();
+      }
 
       function flush() {
         clearTimeout(saveTimer);
-        if (!saving) return Promise.resolve(true);
+        if (!saving) return writing || Promise.resolve(true);
         var s = saving;
         saving = null;
-        return call("PUT", "/" + s.id + "/data", { data: s.data }).then(function () {
+        var write = (writing || Promise.resolve()).then(function () {
+          return call("PUT", "/" + s.id + "/data", { data: s.data });
+        }).then(function () {
           for (var k in kept) if (k.indexOf(s.id) === 0) delete kept[k];
           return true;
         }).catch(function (e) {
           if (now && now.id === s.id) {
+            if (latestSave === s) saving = s;
             note(e.status === 413 ? "This has more than it can remember, so the last change was not saved."
                                   : "The last change was not saved.");
           }
           return false;
         });
+        writing = write;
+        write.then(function () { if (writing === write) writing = null; });
+        return write;
       }
 
       addEventListener("message", function (e) {
         if (!now || !now.frame || e.source !== now.frame.contentWindow) return;
         var m = e.data;
         if (!m || m.aiuiCreation !== "save" || !m.data || typeof m.data !== "object") return;
-        saving = { id: now.id, data: m.data };
+        latestSave = saving = { id: now.id, data: m.data };
         clearTimeout(saveTimer);
         saveTimer = setTimeout(flush, 800);
       });

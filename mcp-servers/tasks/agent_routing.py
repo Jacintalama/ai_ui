@@ -144,6 +144,12 @@ _FILE_WORDS = re.compile(r"\b(?:excel|xlsx|spreadsheet|word|docx|pdf|powerpoint|
 
 def wants_creation(text) -> bool:
     hay = str(text or "")
+    if (re.search(r"\b(?:make|create|build|generate|give me|show me|put together)\b", hay, re.I)
+            and re.search(r"\b(?:pull[ -]requests?|PRs?)\b", hay, re.I)
+            and re.search(r"\b(?:dashboard|report|chart|spreadsheet|excel|xlsx|sheet|deck|slides|"
+                          r"presentation|powerpoint|pptx)\b",
+                          hay, re.I)):
+        return True
     return bool(_CREATION_CUE.search(hay)) and not _FILE_WORDS.search(hay)
 
 

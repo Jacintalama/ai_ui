@@ -329,6 +329,63 @@ def test_a_sheet_is_typed_in(site):
     assert json.loads(site.saved[-1]["aiui-edit:1"])["rows"][:2] == [["5"], ["7"]]
 
 
+def test_sheet_dimensions_and_last_edit_survive_download_and_reopen(site):
+    made = _kind(site, "sheet", '{"rows":[["Cost"],["12"],["\'=2+3"]]}')
+    expect = playwright_api.expect
+    expect(made.locator("td[data-r='2'][data-c='0']")).to_have_text("=2+3")
+    initial_rows = made.locator("tbody tr").count()
+    initial_cols = made.locator("thead th").count() - 1
+    made.get_by_role("button", name="Add row").click()
+    made.get_by_role("button", name="Add column").click()
+    expect(made.locator("tbody tr")).to_have_count(initial_rows + 1)
+    expect(made.locator("thead th")).to_have_count(initial_cols + 2)
+    made.locator(".fx").fill("Last edit")
+
+    def serve_download(route):
+        site.order.append("download")
+        route.fulfill(body=b"download", content_type="application/octet-stream")
+    site.page.route("**/download?v=1", serve_download)
+    with site.page.expect_download() as clicked:
+        site.page.get_by_role("button", name="Download XLSX").click()
+    assert clicked.value.suggested_filename == "Q1 plan.xlsx"
+    assert site.order[-2:] == ["put", "download"]
+    saved = json.loads(site.saved[-1]["aiui-edit:1"])
+    assert saved["rows"][initial_rows][initial_cols] == "Last edit"
+    site.data = site.saved[-1]
+    site.page.reload()
+    expect(made.locator("tbody tr")).to_have_count(initial_rows + 1)
+    expect(made.locator("thead th")).to_have_count(initial_cols + 2)
+    expect(made.get_by_text("Last edit", exact=True)).to_be_visible()
+
+
+def test_inline_chat_can_download_a_deck(site):
+    host_js = (pathlib.Path(__file__).parents[3] / "gdrive" / "integrations-ui.js").read_text(encoding="utf8")
+    start = host_js.index("function aiuiShowCreationInline(")
+    embed = host_js[start:host_js.index("\n  }\n", start) + 4]
+    host = """<main></main><script>
+    function aiuiChatIdFromUrl(){return 'chat'}
+    function aiuiReplyFor(){return document.querySelector('main')}
+    function aiuiPutInReply(box, body){body.appendChild(box)}
+    """ + embed + f"\naiuiShowCreationInline('chat', '{CID}.1', 'message');</script>"
+    site.page.route("**/chat", lambda r: r.fulfill(body=host, content_type="text/html"))
+    site.page.route("**/download?v=1", lambda r: r.fulfill(body=b"slides", content_type="application/octet-stream"))
+    site.page.goto("https://aiui.test/chat")
+    gallery = site.page.frame_locator("main iframe")
+    assert gallery.locator("#stage iframe").get_attribute("sandbox") == "allow-scripts"
+    with site.page.expect_download(timeout=4000) as downloaded:
+        gallery.get_by_role("button", name="Download PPTX").click()
+    assert downloaded.value.suggested_filename == "Q1 plan.pptx"
+
+
+def test_back_from_a_sheet_keeps_an_uncommitted_cell(site):
+    made = _kind(site, "sheet", '{"rows":[["Item"],["Box"]]}')
+    made.locator(".fx").fill("Product")
+    site.page.locator("#back").click()
+    playwright_api.expect(site.page.locator("#list")).to_be_visible()
+    site.page.wait_for_timeout(900)
+    assert site.saved and json.loads(site.saved[-1]["aiui-edit:1"])["rows"][0][0] == "Product"
+
+
 def test_a_whiteboard_is_drawn_on(site):
     made = _kind(site, "whiteboard", json.dumps({"items": [
         {"id": "a", "type": "box", "x": 200, "y": 200, "w": 200, "h": 100, "text": "One"},
@@ -427,3 +484,48 @@ def test_a_click_on_the_slide_turns_it(site):
     expect(deck.locator("#aiui-deck span")).to_have_text("2 / 3")
     site.page.mouse.click(box["x"] + box["width"] * .1, box["y"] + box["height"] * .4)
     expect(deck.locator("#aiui-deck span")).to_have_text("1 / 3")
+
+
+@pytest.mark.parametrize(("tile", "kind"), [("Data", "data"), ("Slides", "slides")])
+def test_upload_csv_from_the_gallery(site, monkeypatch, tile, kind):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import creations
+    import routes_creation_csv
+
+    app = FastAPI()
+    app.include_router(routes_creation_csv.router, prefix="/api/tasks")
+    client = TestClient(app)
+    page = site.page
+    raw = b'region,units\r\nNorth,3\r\n"West, coast",4\r\nNorth,8\r\n'
+
+    async def db(statement, params):
+        if "count(*)" in statement:
+            return [{"n": 0}]
+        site.kind, site.html = params["k"], params["h"]
+        return []
+
+    monkeypatch.setattr(creations, "_run", db)
+
+    def uploaded(route):
+        req = route.request
+        response = client.post(req.url, content=req.post_data_buffer,
+                               headers={**req.headers, "X-User-Email": "analyst@example.test"})
+        assert response.status_code == 200, response.text
+        assert response.json()["kind"] == kind
+        route.fulfill(json={"id": CID, "version": 1})
+
+    page.route("**/creations/from-csv?*", uploaded)
+    site.go()
+    page.get_by_role("button", name=tile).click()
+    page.locator('input[type=file]').set_input_files(
+        {"name": "order ü.csv", "mimeType": "text/csv", "buffer": raw})
+    page.get_by_role("button", name="Create from CSV").click()
+    report = page.frame_locator("#stage iframe")
+    playwright_api.expect(report.get_by_text("order ü.csv", exact=True)).to_be_visible()
+    playwright_api.expect(report.get_by_text("3 Rows", exact=True)).to_be_visible()
+    if kind == "slides":
+        report.get_by_label("Next slide").click()
+    region = report.get_by_role("table", name="region")
+    playwright_api.expect(region.get_by_role("row", name="North 2")).to_be_visible()
+    playwright_api.expect(region.get_by_role("row", name="West, coast 1")).to_be_visible()

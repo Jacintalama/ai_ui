@@ -146,7 +146,7 @@ async def _check_today(email: str) -> None:
                       "Try again tomorrow." % MAX_PER_DAY)
 
 
-async def start(email: str, kind: str, title: str, ask: str) -> dict:
+async def start(email: str, kind: str, title: str, ask: str, *, prepared_html: str | None = None) -> dict:
     """A new one; with nothing asked for, an empty one to type in. Returns {"id", "version", "title", "kind"}."""
     await _check_today(email)
     total = await _run("SELECT count(*) AS n FROM tasks.creation WHERE user_email = :e",
@@ -155,7 +155,13 @@ async def start(email: str, kind: str, title: str, ask: str) -> dict:
         raise Refused("You have %d creations, which is the limit. Delete one in "
                       "Creations to make another." % MAX_PER_PERSON)
     kind = kind if kind in page.KINDS else page.PAGE
-    html = "" if ask else page.blank(kind)
+    if prepared_html is None:
+        html = "" if ask else page.blank(kind)
+    else:
+        problem = page.problem(kind, prepared_html)
+        if problem:
+            raise Refused("Could not save this report because " + problem + ".")
+        html = prepared_html
     title = " ".join(title.split())[:80] or "Untitled"
     cid = str(uuid.uuid4())
     # One statement, so a creation never exists without its first version.
@@ -241,13 +247,13 @@ async def make(cid: str, n: int, kind: str, ask: str, current: str) -> None:
             _stage(key, "thinking")
             html = page.html_from(await _ask_model(page.prompt(kind, ask, current)))
             _stage(key, "checking")
-            wrong = page.problem(kind, html)
+            wrong = page.problem(kind, html, generated=True)
             if wrong:
                 _stage(key, "thinking", chars=0, attempt=2)
                 html = page.html_from(await _ask_model(
                     page.prompt(kind, ask, current, wrong)))
                 _stage(key, "checking")
-                wrong = page.problem(kind, html)
+                wrong = page.problem(kind, html, generated=True)
         if wrong:
             logger.warning("creation %s v%d: %s", cid, n, wrong)
             await _fail(cid, n)

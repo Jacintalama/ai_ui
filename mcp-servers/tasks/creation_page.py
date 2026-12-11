@@ -58,6 +58,8 @@ _SLIDES = """This is a PRESENTATION.
   lines) only in empty space, at least 40px from any text: nothing may sit
   on top of text. A decoration that crosses words is removed.
 - Write no navigation, page numbers or animation. The player adds those.
+- Put all slide content and charts in the HTML, CSS and inline SVG. PowerPoint
+  downloads render the slides with the presentation's own JavaScript disabled.
 """
 
 _PAGE = """This is a page or a small tool (a calculator, tracker, checklist, form,
@@ -148,7 +150,7 @@ _SLIDE = re.compile(r"<section\b[^>]*\bclass\s*=\s*[\"'][^\"']*\bslide\b", re.I)
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
 
-def problem(kind: str, html: str) -> str:
+def problem(kind: str, html: str, *, generated: bool = False) -> str:
     """Why this cannot be shown, or ""."""
     if not html:
         return "it was not a complete page, so it was probably cut off"
@@ -156,9 +158,15 @@ def problem(kind: str, html: str) -> str:
         return "it was too large"
     if kind == SLIDES and len(_SLIDE.findall(html)) < 2:
         return 'it had no <section class="slide"> slides'
-    if kind in EDITED and not _content(kind, html):
-        return ('it had no <article class="doc">' if kind == DOC else
-                'it had no valid JSON in <script type="application/json" id="aiui-data">')
+    if kind in EDITED:
+        content = _content(kind, html)
+        if not content:
+            return ('it had no <article class="doc">' if kind == DOC else
+                    'it had no valid JSON in <script type="application/json" id="aiui-data">')
+        if generated and kind == SHEET and not any(
+            cell is not None and str(cell).strip() for row in json.loads(content)["rows"] for cell in row
+        ):
+            return "the sheet had no data; fill in the headers and rows requested"
     return ""
 
 
@@ -176,13 +184,20 @@ def _good_json(kind: str, said: str) -> str:
     """The same JSON made plain, or "" for what the editor could not open."""
     key = _LIST_IN[kind]
     try:
-        rows = json.loads(said)[key]
+        data = json.loads(said)
+        rows = data[key]
     except (ValueError, KeyError, TypeError, RecursionError):
         return ""
     if not isinstance(rows, list) or not all(
             isinstance(r, list if kind == SHEET else dict) for r in rows):
         return ""
-    return _in_script({key: rows})
+    kept = {key: rows}
+    if kind == SHEET:
+        for name, limit in (("rowCount", 1000), ("columnCount", 26)):
+            count = data.get(name)
+            if type(count) is int and 1 <= count <= limit:
+                kept[name] = count
+    return _in_script(kept)
 
 
 def _content(kind: str, html: str) -> str:
@@ -191,7 +206,24 @@ def _content(kind: str, html: str) -> str:
         found = _ARTICLE.search(html or "")
         return found.group(1).strip() if found else ""
     found = _JSON.search(html or "")
-    return _good_json(kind, found.group(1)) if found else ""
+    content = _good_json(kind, found.group(1)) if found else ""
+    if content or kind != SHEET or "<table" not in (html or "").lower():
+        return content
+    # Some existing sheets were generated as a plain HTML table.
+    from lxml import html as markup
+    tree = markup.document_fromstring(html)
+    markup.etree.strip_elements(tree, "style", "script", "template", with_tail=False)
+    tables = tree.xpath("//table")
+    if not tables:
+        return ""
+    rows = []
+    for tr in tables[0].xpath("./tr|./thead/tr|./tbody/tr|./tfoot/tr"):
+        cells = [" ".join("".join(td.itertext()).split()) for td in tr.xpath("./th|./td")]
+        if cells:
+            rows.append(cells)
+    if not rows or len(rows) > 1000 or any(len(row) > 26 for row in rows):
+        return ""
+    return _in_script({"rows": rows})
 
 
 def _page_of(kind: str, title: str, content: str) -> str:
@@ -238,7 +270,7 @@ get length(){return Object.keys(d).length}};
 ["localStorage","sessionStorage"].forEach(function(n){
 try{Object.defineProperty(window,n,{value:s,configurable:true})}catch(e){}})})();</script>"""
 
-_PLAYER = """<style>
+_PLAYER_STYLE = """<style>
 html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important}
 body>section.slide{position:fixed!important;left:0!important;top:0!important;margin:0!important;
 width:1280px!important;min-height:720px!important;box-sizing:border-box!important;max-width:none!important;
@@ -253,7 +285,8 @@ font:13px/1 -apple-system,"Segoe UI",Roboto,sans-serif;opacity:1;transition:opac
 #aiui-deck button:hover{background:rgba(255,255,255,.14)}
 #aiui-deck button:focus-visible{outline:2px solid #b9c4ff}
 #aiui-deck span{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
-</style><script>(function(){
+</style>"""
+PLAYER_SCRIPT = """(function(){
 var all=[].slice.call(document.querySelectorAll("section.slide")),at=0;if(!all.length)return;
 all.forEach(function(s){if(s.parentNode!==document.body)document.body.appendChild(s)});
 var bar=document.createElement("div");bar.id="aiui-deck";
@@ -304,7 +337,8 @@ else if(k==="Home")show(0);else if(k==="End")show(all.length-1)});
 var x=null;addEventListener("touchstart",function(e){x=e.touches[0].clientX},{passive:true});
 addEventListener("touchend",function(e){if(x===null)return;var d=e.changedTouches[0].clientX-x;x=null;
 if(Math.abs(d)>40)show(at+(d<0?1:-1))});
-all.forEach(clear);show(0)})();</script>"""
+all.forEach(clear);show(0);return show})();"""
+_PLAYER = _PLAYER_STYLE + "<script>" + PLAYER_SCRIPT + "</script>"
 
 #: A design (a poster, a card) is one composition and is seen whole. In a
 #: frame narrower than a desktop (the chat shows it about 736 wide) it is laid
