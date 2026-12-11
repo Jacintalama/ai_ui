@@ -147,6 +147,23 @@ def wants_creation(text) -> bool:
     return bool(_CREATION_CUE.search(hay)) and not _FILE_WORDS.search(hay)
 
 
+def _plain(text) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def names_a_creation(text, titles) -> bool:
+    """True when the message says the title of one of the person's own
+    creations (2026-12-11: "change my doc called Round 2 doc test" went to
+    Drive). A title under 8 letters, or the default "Untitled", is a word
+    anyone says, so it never counts. Pure."""
+    hay = " %s " % re.sub(r"[^\w]+", " ", _plain(text))
+    for title in titles or ():
+        t = _plain(re.sub(r"[^\w]+", " ", str(title or "")))
+        if len(t) >= 8 and t != "untitled" and " %s " % t in hay:
+            return True
+    return False
+
+
 _RULE_CUE = re.compile(r"\b(when|whenever|(?:every|each|any) ?time|automations?)\b",
                        re.IGNORECASE)
 

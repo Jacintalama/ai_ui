@@ -43,3 +43,48 @@ def test_the_tool_pick_adds_creations_on_those_words():
     assert ('if (picked is not None and "creations" in tools\n'
             '                and "creations" not in picked and agent_routing.wants_creation(text)):\n'
             '            picked = list(picked) + ["creations"]') in src
+
+
+# --- changing one by its name (2026-12-11) -------------------------------------------
+# Live: "Change my doc called Round 2 doc test: add a section called Holidays"
+# scored documents,gdrive 0.94 and never Creations; it searched Drive, found
+# nothing and changed nothing.
+
+TITLES = ["Round 2 doc test", "Staff Rota: Ana and Ben", "Untitled", "Plan"]
+
+
+@pytest.mark.parametrize("text", [
+    "Change my doc called Round 2 doc test: add a section called Holidays",
+    "in the staff rota: ana and ben add a Sunday row",
+    "update  round 2 DOC test please",
+])
+def test_a_creation_named_by_its_title(text):
+    assert agent_routing.names_a_creation(text, TITLES)
+
+
+@pytest.mark.parametrize("text", [
+    "make a plan for the week",
+    "the untitled one",
+    "change my round 2 document",
+    "",
+])
+def test_not_a_creation_named(text):
+    """A short or default title is a word anyone says, so it never counts."""
+    assert not agent_routing.names_a_creation(text, TITLES)
+
+
+def test_the_tool_pick_adds_creations_when_one_is_named():
+    src = inspect.getsource(routes_agent_turn._tool_pick)
+    assert ('if (picked is not None and "creations" in tools\n'
+            '                and "creations" not in picked\n'
+            '                and await _names_a_creation(body.user_email, text)):\n'
+            '            picked = list(picked) + ["creations"]') in src
+
+
+async def test_a_failed_read_names_nothing(monkeypatch):
+    import creations
+
+    async def broken(email):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(creations, "list_for", broken)
+    assert await routes_agent_turn._names_a_creation("a@b.c", "Round 2 doc test") is False
