@@ -45,7 +45,18 @@ def run():
         if not api.get(fn, headers=plain).raise_for_status().json()["is_active"]:
             api.post(fn + "/toggle", headers=plain).raise_for_status()
         model = pipe_id + ".auto"
-        models = api.get("/api/models", headers=plain).raise_for_status().json()["data"]
+        # With model access controls enabled, chat also needs an owned model
+        # record. Installing the function alone only adds it to the model list.
+        api.post("/api/v1/models/create", headers=plain, json={
+            "id": model, "name": "CSV test", "base_model_id": None,
+            "meta": {}, "params": {}, "access_grants": [], "is_active": True,
+        }).raise_for_status()
+
+        def remove_model():
+            api.post("/api/v1/models/model/delete", json={"id": model}).raise_for_status()
+
+        cleanup.callback(remove_model)
+        models = api.get("/api/models", headers=plain, params={"refresh": "true"}).raise_for_status().json()["data"]
         assert model in {item["id"] for item in models}, "Test pipe was not available to Main Chat"
 
         upload = api.post("/api/v1/files/", params={"process": "false"},
@@ -60,14 +71,16 @@ def run():
             viewer = context.new_page()
             for kind, prompt in (("data", "Make a dashboard from this CSV"),
                                  ("slides", "Make a presentation from this CSV")):
-                reply = api.post("/api/chat/completions", json={
+                response = api.post("/api/chat/completions", json={
                     "model": model, "stream": False,
                     "messages": [{"role": "user", "content": prompt}],
                     "files": [{"type": "file", "id": file_id, "name": name,
                                "file": {"id": file_id, "filename": name}}],
-                }).raise_for_status().json()
-                marker = ARTIFACT.search(reply["choices"][0]["message"]["content"])
-                assert marker, f"Main Chat did not return a saved {kind} creation"
+                })
+                assert response.is_success, f"Main Chat HTTP {response.status_code}: {response.text[:300]}"
+                content = response.json()["choices"][0]["message"]["content"]
+                marker = ARTIFACT.search(content)
+                assert marker, f"Main Chat did not return a saved {kind} creation: {content[:300]}"
                 cid, version = marker.groups()
                 cleanup.callback(delete, f"{CREATIONS}/{cid}")
                 stored = api.get(f"{CREATIONS}/{cid}?v={version}").raise_for_status().json()
