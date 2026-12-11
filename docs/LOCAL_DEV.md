@@ -26,6 +26,7 @@ bash scripts/dev_up.sh config      # the compose config exactly as up sees it
 python scripts/dev_check.py        # the layer check on its own (6 PASS lines)
 python scripts/dev_e2e.py          # a real agent turn in a browser
 python scripts/dev_e2e.py --headed # the same, visibly
+python scripts/dev_csv_e2e.py      # upload a CSV in Main Chat, reopen its dashboard and download its slides
 ```
 
 `up` writes `.env.dev` the first time (`scripts/dev_env.py`, random values,

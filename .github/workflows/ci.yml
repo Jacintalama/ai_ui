@@ -1,9 +1,10 @@
 # The tasks service's tests, on every pull request.
 #
-# Three jobs, matching the tiers in CLAUDE.md:
+# Test tiers:
 #   unit           the unit suite with the database tier skipped
 #                  (AIUI_SKIP_DB=1, tests/conftest.py). Required.
 #   browser        the Playwright suites against the page files. Required.
+#   csv-e2e        Main Chat to persisted dashboard and PowerPoint on the dev stack.
 #   database-tier  the unit suite against a throwaway Postgres, which is the
 #                  only place the db_session tests can run outside the
 #                  server. Advisory (continue-on-error) until it has been
@@ -43,6 +44,23 @@ defaults:
     working-directory: mcp-servers/tasks
 
 jobs:
+  csv-e2e:
+    name: CSV report end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx cryptography playwright python-pptx
+      - run: python -m playwright install --with-deps chromium
+      - run: bash scripts/dev_up.sh up
+      - run: python scripts/dev_csv_e2e.py
+
   unit:
     name: unit (no database)
     runs-on: ubuntu-latest
