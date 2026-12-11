@@ -101,6 +101,16 @@ def test_long_dashes_are_taken_out_of_what_is_made(said, shown):
     assert page.html_from(made) == made.replace(said, shown)
 
 
+def test_a_design_is_fitted_into_its_frame_and_nothing_else_is():
+    """Live 2026-12-11: a poster in the chat preview was cut off at the
+    bottom with a scrollbar; a poster is one composition, seen whole."""
+    made = "<!doctype html><html><body><h1>Bake sale</h1></body></html>"
+    shown = page.wrap(page.DESIGN, made, None)
+    assert shown.index(page._FIT) < shown.index("</body>")
+    for kind in (page.PAGE, page.DATA, page.SLIDES):
+        assert page._FIT not in page.wrap(kind, made, None)
+
+
 def test_the_title_is_read_from_the_page():
     assert page.title_in(DECK) == "Plan & Q1"
 

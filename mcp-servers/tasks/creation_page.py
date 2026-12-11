@@ -306,6 +306,25 @@ addEventListener("touchend",function(e){if(x===null)return;var d=e.changedTouche
 if(Math.abs(d)>40)show(at+(d<0?1:-1))});
 all.forEach(clear);show(0)})();</script>"""
 
+#: A design (a poster, a card) is one composition and is seen whole. In a
+#: frame narrower than a desktop (the chat shows it about 736 wide) it is laid
+#: out at 1024 and scaled down to fit, as a slide is; at that width it would
+#: otherwise reflow into a tall column cut off by the frame. On a phone it
+#: keeps its own layout, and anything that would shrink below 0.4 scrolls.
+_FIT = """<script>(function(){var d=document.documentElement,b=document.body;if(!b)return;
+var P=["width","transform","transform-origin","flex-shrink"];
+function fit(){P.forEach(function(p){b.style.removeProperty(p)});d.style.removeProperty("overflow");
+var vw=innerWidth,vh=innerHeight;if(vw<600)return;
+var w=Math.max(vw,1024),st=getComputedStyle(b),m=parseFloat(st.marginLeft)+parseFloat(st.marginRight);
+b.style.setProperty("width",(w-m)+"px","important");
+var h=d.scrollHeight,k=Math.min(vw/w,vh/h,1);
+if(k>=1||k<.4){if(k<.4||w===vw)b.style.removeProperty("width");return}
+b.style.setProperty("transform-origin","0 0","important");
+b.style.setProperty("transform","translate("+(vw-w*k)/2+"px,"+Math.max(0,(vh-h*k)/2)+"px) scale("+k+")","important");
+d.style.setProperty("overflow","hidden","important")}
+var t;addEventListener("resize",function(){clearTimeout(t);t=setTimeout(fit,60)});
+addEventListener("load",fit);fit();setTimeout(fit,400)})();</script>"""
+
 _KIT = pathlib.Path(__file__).parent / "creation_kit"
 
 
@@ -331,7 +350,8 @@ def wrap(kind: str, html: str, data: dict | None, n: int = 1) -> str:
         return (front + "<script>var AIUI_KEY=%s</script>" % json.dumps(EDIT_KEY % n)
                 + _page_of(kind, title_in(html), _content(kind, html) or _EMPTY[kind])
                 + _kit(kind))
-    if kind != SLIDES:
+    tail = {SLIDES: _PLAYER, DESIGN: _FIT}.get(kind)
+    if not tail:
         return front + body
     low = body.lower()
     end = low.rfind("</body>")
@@ -339,4 +359,4 @@ def wrap(kind: str, html: str, data: dict | None, n: int = 1) -> str:
         end = low.rfind("</html>")
     if end < 0:
         end = len(body)
-    return front + body[:end] + _PLAYER + body[end:]
+    return front + body[:end] + tail + body[end:]
