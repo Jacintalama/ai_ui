@@ -35,14 +35,17 @@ def run():
 
         fn = "/api/v1/functions/id/" + pipe_id
         pipe = (REPO / "open-webui-functions/auto_router_pipe.py").read_text(encoding="utf-8")
-        api.post("/api/v1/functions/create", json={
+        # These setup responses can contain the full pipe source. Ask for
+        # plain bytes on the administrative requests through the dev gateway.
+        plain = {"Accept-Encoding": "identity"}
+        api.post("/api/v1/functions/create", headers=plain, json={
             "id": pipe_id, "name": "CSV test", "content": pipe, "meta": {},
         }).raise_for_status()
         cleanup.callback(delete, fn + "/delete")
-        if not api.get(fn).raise_for_status().json()["is_active"]:
-            api.post(fn + "/toggle").raise_for_status()
+        if not api.get(fn, headers=plain).raise_for_status().json()["is_active"]:
+            api.post(fn + "/toggle", headers=plain).raise_for_status()
         model = pipe_id + ".auto"
-        models = api.get("/api/models").raise_for_status().json()["data"]
+        models = api.get("/api/models", headers=plain).raise_for_status().json()["data"]
         assert model in {item["id"] for item in models}, "Test pipe was not available to Main Chat"
 
         upload = api.post("/api/v1/files/", params={"process": "false"},
