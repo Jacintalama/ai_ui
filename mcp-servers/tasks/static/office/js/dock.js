@@ -83,7 +83,7 @@ function windowHtml(key) {
         '<span class="cw-av" aria-hidden="true">' + esc(initialOf(key)) + '</span>' +
         '<span class="cw-who"><b class="cw-name">' + esc(name) + '</b>' +
           '<small class="cw-state"><i class="dot idle"></i><span></span></small></span>' +
-        (team ? '<button class="cw-meet" type="button" title="Every agent answers, and none may pass">Meeting</button>' : "") +
+        (team ? '<button class="cw-meet" type="button" title="Every agent answers, and none may pass">Ask everyone</button>' : "") +
         '<button class="cw-min" type="button" aria-label="Minimise" title="Minimise">&#8211;</button>' +
         '<button class="cw-close" type="button" aria-label="Close" title="Close">&times;</button>' +
       '</header>' +

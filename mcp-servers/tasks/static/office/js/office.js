@@ -1380,7 +1380,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
       (document.documentElement.classList.contains("embed")
         ? '<span class="right">' +
           '<a class="btn" target="_top" href="/tasks/agents?ask=' +
-            encodeURIComponent("everyone answer: ") + '">Call a team meeting</a>' +
+            encodeURIComponent("everyone answer: ") + '">Ask everyone</a>' +
           '</span>'
         : "");
     var rooms = document.getElementById("floor-rooms");
