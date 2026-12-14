@@ -88,3 +88,80 @@ async def test_a_failed_read_names_nothing(monkeypatch):
         raise RuntimeError("db down")
     monkeypatch.setattr(creations, "list_for", broken)
     assert await routes_agent_turn._names_a_creation("a@b.c", "Round 2 doc test") is False
+
+
+# --- "make a document" is a Creations doc (2026-12-14) -------------------------------
+# A doc in Creations is typed in right in the chat, keeps every version and sits
+# in the Creations menu. The Word file stays for whoever asks for a file.
+
+@pytest.mark.parametrize("text", [
+    "make a document about our holiday policy",
+    "write a doc for the new staff on opening the cafe",
+    "can you draft a short document explaining our refund rules",
+    "Create a document with the meeting notes: budget approved, launch in May",
+])
+def test_a_document_to_make_is_a_creations_doc(text):
+    assert agent_routing.wants_creation_doc(text) and agent_routing.wants_creation(text)
+
+
+@pytest.mark.parametrize("text", [
+    "make a Word document about the policy",
+    "make a docx of the plan",
+    "create a document and save it to my drive",
+    "write a google doc for the team",
+    "email me a document of the plan",
+    "make a document I can download",
+    "summarize the document I uploaded",
+    "make a summary of my documents",
+    "what is in this document",
+    "make slides about water",
+    "",
+    None,
+])
+def test_a_file_or_their_own_documents_is_not(text):
+    assert not agent_routing.wants_creation_doc(text)
+
+
+def _pick(monkeypatch, jev_says):
+    async def every(email):
+        return ["documents", "creations", "gdrive"]
+
+    async def nothing(*a, **k):
+        return None
+
+    async def notes(*a, **k):
+        return ""
+
+    async def jev(*a, **k):
+        return list(jev_says)
+
+    async def named(*a, **k):
+        return False
+    monkeypatch.setattr(routes_agent_turn, "_assistant_on", lambda: True)
+    monkeypatch.setattr(routes_agent_turn.agent_llm, "can_run", lambda agent: True)
+    monkeypatch.setattr(routes_agent_turn, "_every_tool_for", every)
+    monkeypatch.setattr(routes_agent_turn, "_own_notes", notes)
+    monkeypatch.setattr(routes_agent_turn, "_write_tools_pin", nothing)
+    monkeypatch.setattr(routes_agent_turn, "_names_a_creation", named)
+    monkeypatch.setattr(routes_agent_turn.agent_jev, "pick_tools", jev)
+
+
+async def _ask(text):
+    body = routes_agent_turn.ChatIn(user_email="ana@example.com", chat_id="c1",
+                                    messages=[{"role": "user", "content": text}])
+    return await routes_agent_turn._tool_pick(body, text)
+
+
+async def test_the_word_maker_is_not_offered_beside_a_creations_doc(monkeypatch):
+    _pick(monkeypatch, ["documents"])
+    assert await _ask("make a document about our holiday policy") == ["creations"]
+
+
+async def test_asking_for_word_keeps_word(monkeypatch):
+    _pick(monkeypatch, ["documents"])
+    assert await _ask("make a Word document about our holiday policy") == ["documents"]
+
+
+async def test_a_document_in_drive_keeps_what_jev_picked(monkeypatch):
+    _pick(monkeypatch, ["documents", "gdrive"])
+    assert await _ask("create a document and save it to my drive") == ["documents", "gdrive"]
