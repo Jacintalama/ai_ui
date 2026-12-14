@@ -2398,6 +2398,13 @@ async def _assistant_reply(body: ChatIn, text: str, agents: list[dict],
                 for tool in list(wanted.get("tools") or []):
                     if tool in have and tool not in picked:
                         picked.append(tool)
+            # A skill such as write-a-document lists the Word maker and
+            # brought it back after _tool_pick took it out: live 2026-12-14,
+            # "make a document about our holiday policy" still gave a .docx.
+            if agent_routing.wants_creation_doc(text) and "creations" in have:
+                picked = [t for t in picked if t != "documents"]
+                if "creations" not in picked:
+                    picked.append("creations")
             await _write_tools_pin(
                 _tools_pin_key(body.chat_id, body.user_email), picked)
         assistant = main_assistant.agent()

@@ -165,3 +165,63 @@ async def test_asking_for_word_keeps_word(monkeypatch):
 async def test_a_document_in_drive_keeps_what_jev_picked(monkeypatch):
     _pick(monkeypatch, ["documents", "gdrive"])
     assert await _ask("create a document and save it to my drive") == ["documents", "gdrive"]
+
+
+# --- a skill must not bring the Word maker back (2026-12-14) -------------------------
+# Live: "make a document about our holiday policy" still gave a .docx. _tool_pick
+# answered ["creations"], then triage picked the write-a-document skill, whose
+# tools are ["documents"], and the skill block added it back.
+
+class _Body:
+    user_email = "owner@example.com"
+    chat_id = "chat-1"
+    route_only = True
+    first_only = False
+    agent_id = None
+    messages = []
+
+
+def _skill_turn(monkeypatch, text, picked):
+    seen = {}
+
+    async def turn_for(user_email, agent, messages, names=(), roster=(),
+                       graph="", now=None, tool_ids=None):
+        seen["tool_ids"] = tool_ids
+        return {"agent": agent, "answer": "Done.", "notes": []}
+
+    async def graph_block(_email, _text):
+        return ""
+
+    async def every_tool(email):
+        return ["skills", "documents", "creations", "gdrive"]
+
+    async def write_pin(key, tools):
+        seen["pinned"] = list(tools)
+
+    async def nothing(*a, **k):
+        return None
+    monkeypatch.setattr(routes_agent_turn, "_turn_for", turn_for)
+    monkeypatch.setattr(routes_agent_turn.agent_graph, "graph_block", graph_block)
+    monkeypatch.setattr(routes_agent_turn.agent_progress, "say", lambda line: None)
+    monkeypatch.setattr(routes_agent_turn, "_every_tool_for", every_tool)
+    monkeypatch.setattr(routes_agent_turn, "_write_tools_pin", write_pin)
+    monkeypatch.setattr(routes_agent_turn, "_write_skill_pin", nothing)
+    pool = {"write-a-document": {"name": "write-a-document", "tools": ["documents"],
+                                 "description": "Write a document.", "body": "Steps."}}
+    triage = {"picks": [], "connected": set(), "pool": pool,
+              "skills": [("write-a-document", 0.97)]}
+    import asyncio
+    asyncio.run(routes_agent_turn._assistant_reply(_Body(), text, [], picked=list(picked),
+                                                   triage=triage))
+    return seen
+
+
+def test_a_document_skill_does_not_bring_the_word_maker_back(monkeypatch):
+    seen = _skill_turn(monkeypatch, "make a document about our holiday policy", ["creations"])
+    assert "documents" not in seen["tool_ids"] and "creations" in seen["tool_ids"]
+    assert "documents" not in seen["pinned"]
+
+
+def test_asking_for_word_keeps_what_the_skill_brings(monkeypatch):
+    seen = _skill_turn(monkeypatch, "make a Word document about our holiday policy", ["documents"])
+    assert "documents" in seen["tool_ids"] and "creations" not in seen["tool_ids"]
