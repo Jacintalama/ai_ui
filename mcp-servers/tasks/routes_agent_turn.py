@@ -2017,6 +2017,11 @@ async def _tool_pick(body: ChatIn, text: str) -> list[str] | None:
                 and "creations" not in picked and agent_routing.wants_creation(text)):
             picked = list(picked) + ["creations"]
         if (picked is not None and "creations" in tools
+                and agent_routing.wants_creation_doc(text)):
+            # A document to make is a Creations doc, so the Word maker is not
+            # offered beside it (2026-12-14); asking for Word keeps Word.
+            picked = [t for t in picked if t != "documents"]
+        if (picked is not None and "creations" in tools
                 and "creations" not in picked
                 and await _names_a_creation(body.user_email, text)):
             picked = list(picked) + ["creations"]

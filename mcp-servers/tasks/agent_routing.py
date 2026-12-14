@@ -142,8 +142,29 @@ _FILE_WORDS = re.compile(r"\b(?:excel|xlsx|spreadsheet|word|docx|pdf|powerpoint|
                          re.IGNORECASE)
 
 
+#: "make a document" (2026-12-14). A doc made in Creations is typed in right
+#: in the chat, keeps every version and is in the Creations menu; the Word
+#: file stays for whoever says Word, docx, PDF or file, or wants it in Drive,
+#: emailed, attached or downloaded. One about their own documents is a read.
+_DOC_CUE = re.compile(
+    r"\b(?:make|making|create|creating|write|writing|draft|drafting|put together|"
+    r"generate|start)\b(?:\W+\w+){0,6}?\W+(?:docs?|documents?)\b", re.IGNORECASE)
+_DOC_ELSEWHERE = re.compile(
+    r"\b(?:drive|google docs?|download\w*|attach\w*|e-?mail\w*|send|upload\w*|"
+    r"my (?:docs?|documents?)|(?:this|that|the) (?:docs?|documents?))\b", re.IGNORECASE)
+
+
+def wants_creation_doc(text) -> bool:
+    """A written document to make, with nothing that needs it as a file."""
+    hay = str(text or "")
+    return (bool(_DOC_CUE.search(hay)) and not _FILE_WORDS.search(hay)
+            and not _DOC_ELSEWHERE.search(hay))
+
+
 def wants_creation(text) -> bool:
     hay = str(text or "")
+    if wants_creation_doc(hay):
+        return True
     if (re.search(r"\b(?:make|create|build|generate|give me|show me|put together)\b", hay, re.I)
             and re.search(r"\b(?:pull[ -]requests?|PRs?)\b", hay, re.I)
             and re.search(r"\b(?:dashboard|report|chart|spreadsheet|excel|xlsx|sheet|deck|slides|"
