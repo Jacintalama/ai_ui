@@ -171,12 +171,19 @@ def test_the_chat_sees_how_far_it_has_got(site):
     expect(busy.locator(".meter")).to_have_class("meter wait")
 
     site.progress = {"stage": "writing", "chars": 7000, "attempt": 1, "expect": 14000}
-    expect(busy.locator(".step")).to_contain_text("Writing the slides, 50%", timeout=5000)
+    # 2026-12-14: on a curve that slows near the guess, so half the usual
+    # size reads 68% and a short piece no longer stops near 50% and jumps.
+    expect(busy.locator(".step")).to_contain_text("Writing the slides, 68%", timeout=5000)
     expect(busy.locator(".steps li.done")).to_have_text(["Thinking it through"])
     expect(busy.locator(".steps li.now")).to_have_text("Writing the slides")
-    expect(busy.locator(".meter")).to_have_attribute("aria-valuenow", "50")
-    expect(busy.locator(".bone.on")).to_have_count(3)
+    expect(busy.locator(".meter")).to_have_attribute("aria-valuenow", "68")
+    expect(busy.locator(".bone.on")).to_have_count(4)
     expect(busy.locator(".bone.at")).to_have_count(1)
+
+    # Longer than the guess: it keeps creeping, says almost done, never 100.
+    site.progress = {"stage": "writing", "chars": 28000, "attempt": 1, "expect": 14000}
+    expect(busy.locator(".step")).to_contain_text("Writing the slides, 96%", timeout=5000)
+    expect(busy.locator(".time")).to_contain_text("almost done")
 
     site.progress = {"stage": "checking", "chars": 14100, "attempt": 1, "expect": 14000}
     expect(busy.locator(".step")).to_contain_text("Checking it", timeout=5000)

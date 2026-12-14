@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import agent_artifacts
 import agent_jev
 import agent_tools
+import creation_names
 import creation_page as page
 import creations
 import routes_creations
@@ -32,6 +33,13 @@ def sql(monkeypatch):
         return [{"n": 0}] if "count(*)" in statement else []
     monkeypatch.setattr(creations, "_run", run)
     return ran
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    """What was learned and heard is per process; each test starts clean."""
+    monkeypatch.setattr(creations, "_sizes", {})
+    monkeypatch.setattr(creation_names, "_HEARD", {})
 
 
 @pytest.fixture()
@@ -169,7 +177,7 @@ async def test_change_sends_the_typing_to_the_model(monkeypatch):
         return []
     made = []
     monkeypatch.setattr(creations, "_run", run)
-    monkeypatch.setattr(creations, "make", lambda *a: made.append(a))
+    monkeypatch.setattr(creations, "make", lambda *a, **k: made.append(a))
     monkeypatch.setattr(creations, "_spawn", lambda c: None)
     await creations.change("ana@example.com", row, "shorter")
     assert "<p>mine</p>" in made[0][4]
@@ -253,7 +261,7 @@ async def test_how_far_it_has_got_is_known_while_it_is_made(monkeypatch, sql):
     import fusion_engine
     monkeypatch.setattr(fusion_engine, "call_model", call_model)
     await creations.make(CID, 3, page.SLIDES, "a deck", "")
-    assert seen[0] == {"stage": "thinking", "chars": 0, "attempt": 1, "expect": 14000}
+    assert seen[0] == {"stage": "thinking", "chars": 0, "attempt": 1, "expect": 7000}
     assert seen[1]["stage"] == "writing" and seen[1]["chars"] == 7000
     assert creations.progress(CID, 3) is None and "status = 'ready'" in sql[0][0]
 
@@ -413,3 +421,118 @@ def test_the_slide_prompt_keeps_decorations_off_words():
     said = " ".join(page._SLIDES.split())
     assert "nothing may sit on top of text" in said
     assert "at least 40px from any text" in said
+
+
+# --- the bar learns how long each kind really is (2026-12-14) ---------------------
+
+def test_the_size_guess_is_what_low_effort_makes():
+    """Remeasured 2026-12-14: slides median 6,600, a poster 6,200. The old
+    guesses (14,000 and 11,000) were from before low effort, so a short
+    piece stopped near 50% and jumped to done."""
+    assert creations.expect_for(page.SLIDES) == 7000
+    assert creations.expect_for(page.DESIGN) == 7000
+
+
+def test_the_guess_becomes_the_middle_of_what_was_really_written():
+    for chars in (4000, 5000, 100, 9000):
+        creations._learn(page.DESIGN, chars)
+    assert creations.expect_for(page.DESIGN) == 5000            # 100 was a stub
+    for chars in range(20):
+        creations._learn(page.DESIGN, 3000)
+    assert len(creations._sizes[page.DESIGN]) == creations.LEARN_LAST
+    assert creations.expect_for(page.DESIGN) == 3000
+
+
+async def test_what_was_written_is_learned(monkeypatch, sql):
+    async def call_model(model, messages, **kw):
+        kw["on_text"](5100)
+        return DECK
+    import fusion_engine
+    monkeypatch.setattr(fusion_engine, "call_model", call_model)
+    for n in (1, 2, 3):
+        await creations.make(CID, n, page.SLIDES, "a deck", "")
+    assert creations.expect_for(page.SLIDES) == 5100
+
+
+def test_the_bar_slows_near_the_end_and_never_claims_it():
+    html = (HERE.parent / "static" / "creations.html").read_text(encoding="utf-8")
+    assert "f = written(p);" in html
+    assert "0.97 * (1 - Math.exp(-2.4 * r))" in html
+    assert "Math.min(0.95, p.chars / (p.expect || 10000))" not in html
+
+
+# --- the asker's own name stays off what is made (2026-12-14) ------------------------
+
+POSTER = ("<!doctype html><html><head><title>Bake Sale</title></head><body>"
+          "<p>%s</p><h1>Bake Sale</h1><p>This weekend</p></body></html>")
+BRIEF = "A one-page poster for Ralph's weekend bake sale at the community hall."
+
+
+def _named(monkeypatch, name="Ralph Benitez"):
+    async def name_of(email):
+        return name
+    monkeypatch.setattr(creations, "_name_of", name_of)
+
+
+async def test_a_name_the_chat_model_added_never_reaches_the_maker(monkeypatch, sql):
+    """Live 2026-12-11: asked for "a poster for a weekend bake sale", the
+    brief said "Ralph's weekend bake sale" and the poster said RALPH'S
+    KITCHEN PRESENTS."""
+    _named(monkeypatch)
+    creation_names.heard("ana@example.com", [
+        {"role": "user", "content": "make a one-page poster for a weekend bake sale"}])
+    spawned = []
+    monkeypatch.setattr(creations, "_spawn", lambda c: (spawned.append(c.cr_frame.f_locals), c.close()))
+    got = await creations.start("ana@example.com", page.DESIGN, "Ralph's Bake Sale", BRIEF)
+    assert got["title"] == "Bake Sale"
+    assert spawned[0]["avoid"] == ["Ralph"]
+    asked = _answers(monkeypatch, POSTER % "Fresh treats")
+    await creations.make(CID, 1, page.DESIGN, BRIEF, "", avoid=["Ralph"], said="a weekend bake sale")
+    assert "Ralph" not in str(asked[0])
+
+
+async def test_a_page_that_still_shows_the_name_is_made_again(monkeypatch, sql):
+    asked = _answers(monkeypatch, POSTER % "RALPH'S KITCHEN PRESENTS", POSTER % "Fresh treats")
+    await creations.make(CID, 1, page.DESIGN, BRIEF, "", avoid=["Ralph"], said="a bake sale")
+    assert len(asked) == 2 and "the name of the person who asked" in asked[1][1]["content"]
+    assert "Fresh treats" in sql[0][1]["h"] and "status = 'ready'" in sql[0][0]
+
+
+async def test_a_second_try_that_still_shows_it_has_the_name_taken_out(monkeypatch, sql):
+    _answers(monkeypatch, POSTER % "RALPH'S KITCHEN PRESENTS", POSTER % "Made by Ralph")
+    await creations.make(CID, 1, page.DESIGN, BRIEF, "", avoid=["Ralph"], said="a bake sale")
+    assert "status = 'ready'" in sql[0][0]
+    assert "ralph" not in sql[0][1]["h"].lower() and "Made by" not in sql[0][1]["h"]
+
+
+async def test_a_credit_line_nobody_asked_for_is_made_again(monkeypatch, sql):
+    asked = _answers(monkeypatch, POSTER % "THE BAKERY PRESENTS", POSTER % "Fresh treats")
+    await creations.make(CID, 1, page.DESIGN, "a bake sale poster", "", said="a bake sale poster")
+    assert len(asked) == 2 and "nobody asked for" in asked[1][1]["content"]
+
+
+async def test_a_name_they_typed_themselves_is_kept(monkeypatch, sql):
+    _named(monkeypatch)
+    creation_names.heard("ana@example.com", [
+        {"role": "user", "content": "a sign for Ralph's Kitchen, my bakery"}])
+    spawned = []
+    monkeypatch.setattr(creations, "_spawn", lambda c: (spawned.append(c.cr_frame.f_locals), c.close()))
+    got = await creations.start("ana@example.com", page.DESIGN, "Ralph's Kitchen",
+                                "A shop sign for Ralph's Kitchen, a bakery.")
+    assert got["title"] == "Ralph's Kitchen" and spawned[0]["avoid"] == []
+
+
+async def test_nothing_is_taken_out_when_nothing_was_heard(monkeypatch, sql):
+    """Another surface, or a restart: a guess could take a name they asked for."""
+    _named(monkeypatch)
+    spawned = []
+    monkeypatch.setattr(creations, "_spawn", lambda c: (spawned.append(c.cr_frame.f_locals), c.close()))
+    got = await creations.start("ana@example.com", page.DESIGN, "Ralph's Bake Sale", BRIEF)
+    assert got["title"] == "Ralph's Bake Sale" and spawned[0]["avoid"] == []
+
+
+def test_the_main_chat_turn_notes_what_the_person_typed():
+    src = (HERE.parent / "routes_agent_turn.py").read_text(encoding="utf-8")
+    inner = src[src.index("async def _chat_inner"):]
+    inner = inner[:inner.index("\nasync def ")]
+    assert inner.count('creation_names.heard(getattr(body, "user_email", ""), getattr(body, "messages", None))') == 1

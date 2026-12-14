@@ -631,7 +631,7 @@
             list.hidden = false;
             if (p.stage === "checking") { f = 1; at = 2; said = "Checking it, nearly there"; }
             else if (p.stage === "writing") {
-              f = Math.min(0.95, p.chars / (p.expect || 10000));
+              f = written(p);
               at = 1;
               said = (WRITES[d.kind] || "Writing it") + ", " + Math.round(f * 100) + "%";
               extra = left(m.firstAt, p, f);
@@ -659,9 +659,20 @@
         return m;
       }
 
+      // How far the writing has got. The size is only a guess (the middle of
+      // what this kind came to lately), so the bar runs on a curve that slows
+      // as it nears the guess and keeps creeping past it, and never claims
+      // the end: a short piece no longer stops near half and then jumps, and
+      // a long one does not sit still at the top. Checking then fills the
+      // rest over the bar's own transition.
+      function written(p) {
+        var r = p.chars / (p.expect || 10000);
+        return Math.min(0.97, 0.97 * (1 - Math.exp(-2.4 * r)));
+      }
+
       // Roughly how long the writing has left, from how fast it is going.
       function left(first, p, f) {
-        if (f >= 0.9) return ", almost done";
+        if (f >= 0.88) return ", almost done";
         if (!first) return "";
         var secs = (Date.now() - first.t) / 1000, done = p.chars - first.chars;
         if (secs < 3 || done < 300) return "";

@@ -45,6 +45,7 @@ import agent_llm
 import agent_memory
 import agent_progress
 import agent_routing
+import creation_names
 import app_triage
 import can_do
 import connection_health
@@ -2601,6 +2602,9 @@ async def _chat_inner(body: ChatIn, x_internal_secret: str) -> dict:
     your skill" link under its answer (skill_offer). The panel and the
     other surfaces (route_only False) are untouched.
     """
+    # What the person typed, so a creation can tell their own words from a
+    # name the chat model added to the brief (creation_names, 2026-12-14).
+    creation_names.heard(getattr(body, "user_email", ""), getattr(body, "messages", None))
     if not getattr(body, "route_only", False):
         return await _chat_turns(body, x_internal_secret)
     with (skill_offer.collecting() as made, agent_made.collecting() as agents,

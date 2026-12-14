@@ -18,6 +18,7 @@ import uuid
 import httpx
 from sqlalchemy import text
 
+import creation_names as names
 import creation_page as page
 
 logger = logging.getLogger("creations")
@@ -51,11 +52,17 @@ _running: set = set()
 #: making runs here too, and a restart loses both together.
 _progress: dict[tuple[str, int], dict] = {}
 _writing: contextvars.ContextVar = contextvars.ContextVar("creation_writing", default=None)
-#: About how many characters each kind comes to, measured 2026-12-11 on
-#: every version made so far (the median, rounded up). Only for the bar:
-#: it never goes past 95% on this guess alone.
-EXPECT = {page.SLIDES: 14000, page.PAGE: 12500, page.DESIGN: 11000, page.DATA: 8000,
-          page.DOC: 1500, page.SHEET: 700, page.BOARD: 2500}
+#: About how many characters each kind comes to: the starting guess, only for
+#: the bar. Remeasured 2026-12-14 on what low effort (#353) makes: slides
+#: 4,200 to 13,500 (median 6,600), a poster about 6,200, a page 8,500. The
+#: guess of 2026-12-11 was from before low effort and about twice as long,
+#: which is why short pieces stopped near 50% and then jumped to done.
+EXPECT = {page.SLIDES: 7000, page.PAGE: 9000, page.DESIGN: 7000, page.DATA: 7500,
+          page.DOC: 1000, page.SHEET: 500, page.BOARD: 1200}
+#: What each kind really came to lately, in this process (`_learn`). The
+#: middle of the last few beats any fixed guess once there are three.
+_sizes: dict[str, list[int]] = {}
+LEARN_LAST = 9
 
 
 class Refused(Exception):
@@ -162,7 +169,8 @@ async def start(email: str, kind: str, title: str, ask: str, *, prepared_html: s
         if problem:
             raise Refused("Could not save this report because " + problem + ".")
         html = prepared_html
-    title = " ".join(title.split())[:80] or "Untitled"
+    avoid = await _unasked_names(email, title + "\n" + ask)
+    title = " ".join(names.without(title, avoid).split())[:80] or "Untitled"
     cid = str(uuid.uuid4())
     # One statement, so a creation never exists without its first version.
     await _run("WITH made AS (INSERT INTO tasks.creation (id, user_email, title, kind) "
@@ -172,7 +180,7 @@ async def start(email: str, kind: str, title: str, ask: str, *, prepared_html: s
                {"i": cid, "e": email, "t": title, "k": kind, "a": ask, "h": html,
                 "s": READY if html else MAKING})
     if not html:
-        _spawn(make(cid, 1, kind, ask, ""))
+        _spawn(make(cid, 1, kind, ask, "", avoid=avoid, said=_said(email)))
     return {"id": cid, "version": 1, "title": title, "kind": kind}
 
 
@@ -191,8 +199,33 @@ async def change(email: str, row: dict, ask: str) -> dict:
     # Nothing to change yet means the first try failed: ask for both at once.
     if not current and got:
         ask = got[-1]["ask"] + "\n\n" + ask
-    _spawn(make(row["id"], n, row["kind"], ask, current))
+    avoid = await _unasked_names(email, ask)
+    _spawn(make(row["id"], n, row["kind"], ask, current, avoid=avoid, said=_said(email)))
     return {"id": row["id"], "version": n, "title": row["title"], "kind": row["kind"]}
+
+
+async def _name_of(email: str) -> str:
+    """Their name as Open WebUI has it, or "". A seam."""
+    got = await _run('SELECT name FROM public."user" WHERE lower(email) = lower(:e) LIMIT 1',
+                     {"e": email})
+    return (got[0]["name"] or "") if got else ""
+
+
+def _said(email: str) -> str | None:
+    return names.said_by(email)
+
+
+async def _unasked_names(email: str, ask: str) -> list[str]:
+    """The parts of their own name the brief carries and they never typed
+    (creation_names). Never raises: no answer means nothing is taken out."""
+    said = _said(email)
+    if said is None:
+        return []
+    try:
+        return names.unasked(names.name_words(await _name_of(email)), ask, said)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("could not read the name of %s", email, exc_info=True)
+        return []
 
 
 def _spawn(coro) -> None:
@@ -208,6 +241,21 @@ def progress(cid: str, n: int) -> dict | None:
     thinking (asked, nothing written yet), writing, checking."""
     got = _progress.get((cid, n))
     return dict(got) if got else None
+
+
+def expect_for(kind: str) -> int:
+    got = sorted(_sizes.get(kind) or [])
+    if len(got) >= 3:
+        return got[len(got) // 2]
+    return EXPECT.get(kind, 10000)
+
+
+def _learn(kind: str, chars: int) -> None:
+    """Remember how long one really was. Ignores a stub (nothing streamed)."""
+    if chars >= 200:
+        seen = _sizes.setdefault(kind, [])
+        seen.append(chars)
+        del seen[:-LEARN_LAST]
 
 
 def _wrote(key: tuple[str, int], chars: int) -> None:
@@ -236,24 +284,35 @@ def _stage(key: tuple[str, int], stage: str, **more) -> None:
         p.update(stage=stage, **more)
 
 
-async def make(cid: str, n: int, kind: str, ask: str, current: str) -> None:
-    """Write version n and say how it went. Never raises."""
+async def make(cid: str, n: int, kind: str, ask: str, current: str, *,
+               avoid: list[str] | tuple = (), said: str | None = None) -> None:
+    """Write version n and say how it went. Never raises.
+
+    `avoid` is the parts of the asker's own name they never typed: out of
+    the brief, checked for in the page, a second try if it is there, and
+    taken out of the words if the second try still shows it."""
+    avoid = list(avoid)
+    brief = names.without(ask, avoid)
     key = (cid, n)
     _progress[key] = {"stage": "waiting", "chars": 0, "attempt": 1,
-                      "expect": EXPECT.get(kind, 10000)}
+                      "expect": expect_for(kind)}
     _writing.set(key)
     try:
         async with _slots:
             _stage(key, "thinking")
-            html = page.html_from(await _ask_model(page.prompt(kind, ask, current)))
+            html = page.html_from(await _ask_model(page.prompt(kind, brief, current)))
             _stage(key, "checking")
-            wrong = page.problem(kind, html, generated=True)
+            wrong = (page.problem(kind, html, generated=True)
+                     or names.problem(html, avoid, brief, said))
             if wrong:
+                _learn(kind, _progress[key]["chars"])
                 _stage(key, "thinking", chars=0, attempt=2)
                 html = page.html_from(await _ask_model(
-                    page.prompt(kind, ask, current, wrong)))
+                    page.prompt(kind, brief, current, wrong)))
                 _stage(key, "checking")
                 wrong = page.problem(kind, html, generated=True)
+            _learn(kind, _progress[key]["chars"])
+        html = names.scrub_html(html, avoid) if not wrong else html
         if wrong:
             logger.warning("creation %s v%d: %s", cid, n, wrong)
             await _fail(cid, n)
