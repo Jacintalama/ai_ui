@@ -856,7 +856,7 @@ def test_the_embedded_office_does_not_offer_to_open_the_page_it_is_in(page):
     frame.locator(".floor-bar").wait_for()
     said = frame.locator(".floor-bar a").all_inner_texts()
     assert "Open the chat" not in said, said
-    assert any("team meeting" in s for s in said), said
+    assert any("Ask everyone" in s for s in said), said   # was "Call a team meeting" (2026-12-14)
 
 
 def test_the_meeting_button_fills_the_room_in_place(page):

@@ -78,7 +78,7 @@ function build() {
   dlg.setAttribute("aria-labelledby", "meet-title");
   dlg.innerHTML =
     '<div class="meet-top">' +
-      '<div class="meet-where"><h2 id="meet-title">Meeting</h2><span>Every agent hears you. The one you name answers.</span></div>' +
+      '<div class="meet-where"><h2 id="meet-title">Voice meeting</h2><span>Every agent hears you. The one you name answers.</span></div>' +
       '<div class="meet-facts"><span class="meet-live"><i></i><span class="meet-clock">00:00</span></span><span class="meet-count"></span></div>' +
     '</div>' +
     '<div class="meet-body"><div class="meet-stage" aria-live="off"></div><aside class="meet-chat" hidden></aside></div>' +

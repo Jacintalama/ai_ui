@@ -3052,3 +3052,24 @@ def test_an_empty_box_is_not_sent(page):
     assert posted == []
     assert page.locator("#agent-thread .am.note").count() == 0
 
+
+
+def test_the_office_names_each_meeting_thing_once():
+    """2026-12-04 card 7JCyjrR8: "Call a team meeting", "Meet", the team
+    chat's "Meeting" button and the Meeting room were four things called
+    meeting, two of them the same action. Asking everyone is called that
+    wherever it is, and the voice screen says it is voice."""
+    import pathlib
+    here = pathlib.Path(__file__).resolve().parents[2] / "static"
+    page = (here / "office.html").read_text(encoding="utf-8")
+    dock = (here / "office" / "js" / "dock.js").read_text(encoding="utf-8")
+    meet = (here / "office" / "js" / "meet.js").read_text(encoding="utf-8")
+    office = (here / "office" / "js" / "office.js").read_text(encoding="utf-8")
+    assert page.count(">Ask everyone</button>") == 1 and ">Call a team meeting<" not in page
+    assert page.count(">Voice meeting</button>") == 1 and ">Meet</button>" not in page
+    assert dock.count('class="cw-meet" type="button" title="Every agent answers, and none may pass">Ask everyone</button>') == 1
+    assert '<h2 id="meet-title">Voice meeting</h2>' in meet
+    assert '">Ask everyone</a>' in office and "Call a team meeting</a>" not in office
+    css = (here / "office" / "css" / "dock.css").read_text(encoding="utf-8")
+    block = css[css.index(".cw-head .cw-meet {"):]
+    assert "text-transform: uppercase" not in block[:block.index("}")]
