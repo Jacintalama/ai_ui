@@ -10,6 +10,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 
 import httpx
 from sqlalchemy import bindparam
@@ -485,6 +486,20 @@ async def tool_exists(user_email: str, name: str) -> bool | None:
     if entry is None:
         return None
     return not entry.get("error")
+
+
+#: How the proxy words its own refusal (mcp-proxy/main.py: "User ... does
+#: not have access to server '...'" or "... to tenant '...'"). A 403 without
+#: it came from further on, from whatever the tool itself reached.
+_OUR_DENIAL = re.compile(r"does not have access to (?:server|tenant)\b", re.IGNORECASE)
+
+
+def denied_by_us(body) -> bool:
+    """True when a 403 is the proxy's own "no access", or when it cannot be
+    told (no body): kept as a refusal, as before."""
+    if not isinstance(body, str) or not body.strip():
+        return True
+    return bool(_OUR_DENIAL.search(body))
 
 
 def called_tool_name(method_name: str, params: dict | None = None) -> str:
@@ -1296,6 +1311,17 @@ async def _execute_tool_call_inner(
         # tool answered "There is no tool called call_tool", sending the
         # model to look up the one name search_tools never returns.
         asked = called_tool_name(name, params)
+        if response.status_code == 403 and not denied_by_us(getattr(response, "text", None)):
+            # Not our "no access": the proxy passes on what the far side
+            # answered, and a news site that blocks readers answers 403.
+            # Live 2026-12-03 to 12: a cron's web_scrape was marked refused
+            # seven times for that, which the refused-twice line would
+            # have answered with "let it make changes".
+            return outcome.failed(
+                "The tool " + asked + " reached its target and was turned "
+                "away there (403). That is the site or service refusing, not "
+                "the person's access. Try another source or say it could "
+                "not be read.")
         if response.status_code == 403:
             return outcome.refused(
                 "You do not have access to the service behind the tool "
