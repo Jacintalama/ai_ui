@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 MAX_BOTS = 10
 DAILY_CAP = 200
+#: The owner's preview answers a day, counted apart from the visitors'
+#: DAILY_CAP so trying it never uses up a visitor's answer.
+PREVIEW_CAP = 50
 MAX_MESSAGE = 1_000
 MAX_TURNS = 10
 MAX_FACTS = 12_000
@@ -40,6 +43,10 @@ NOT_SURE = ("Sorry, I could not answer that just now. Please try again in a "
 #: The day's answers are spent. Said to the visitor, so it names nobody.
 RESTING = ("This chat is resting for today. Please use the contact details on "
            "this site and someone will get back to you.")
+#: The preview's own limit is spent. Said to the OWNER, on our page.
+PREVIEW_RESTING = (f"You have tried the preview {PREVIEW_CAP} times today, its daily "
+                   "limit. It works again tomorrow. Visitors on your site are not "
+                   "affected: their answers are counted separately.")
 
 
 class Refused(Exception):
@@ -341,13 +348,28 @@ async def _spend_one(bid: str) -> bool:
     return bool(rows)
 
 
-async def answer(bot: dict, messages) -> str:
-    """The reply to a visitor. Never raises: what goes wrong is a sentence
-    the visitor can act on."""
+async def _spend_preview(bid: str) -> bool:
+    """Count one of the owner's preview answers against PREVIEW_CAP, apart
+    from the visitors' daily_cap, in one statement like _spend_one."""
+    rows = await _run(
+        "UPDATE tasks.site_chatbot SET preview_answers = CASE WHEN preview_day = "
+        "current_date THEN preview_answers + 1 ELSE 1 END, preview_day = current_date "
+        "WHERE id = :i AND (preview_day <> current_date OR preview_answers < :cap) "
+        "RETURNING preview_answers",
+        {"i": bid, "cap": PREVIEW_CAP})
+    return bool(rows)
+
+
+async def answer(bot: dict, messages, *, preview: bool = False) -> str:
+    """The reply to a visitor, or to the owner trying the preview. Never
+    raises: what goes wrong is a sentence the reader can act on."""
     chat = clean_chat(messages)
     if not chat:
         return "Ask me a question about this business."
-    if not await _spend_one(bot["id"]):
+    if preview:
+        if not await _spend_preview(bot["id"]):
+            return PREVIEW_RESTING
+    elif not await _spend_one(bot["id"]):
         return RESTING
     try:
         reply = await _complete([{"role": "system", "content": answer_prompt(bot)}] + chat,

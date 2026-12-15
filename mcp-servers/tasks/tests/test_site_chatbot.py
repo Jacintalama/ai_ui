@@ -102,6 +102,52 @@ async def test_past_the_daily_cap_it_rests_and_spends_nothing(monkeypatch):
     assert out == bots.RESTING and not called
 
 
+async def test_the_owners_preview_never_spends_a_visitors_answer(monkeypatch):
+    spent = []
+    monkeypatch.setattr(bots, "_spend_one", lambda i: spent.append("visitor") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_preview", lambda i: spent.append("preview") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_token_for", lambda e: asyncio.sleep(0, "tok"))
+    monkeypatch.setattr(bots, "_complete", lambda *a: asyncio.sleep(0, "We open at 7am."))
+    assert await bots.answer(BOT, [{"role": "user", "content": "hi"}], preview=True) == "We open at 7am."
+    assert await bots.answer(BOT, [{"role": "user", "content": "hi"}]) == "We open at 7am."
+    assert spent == ["preview", "visitor"]
+
+
+async def test_past_the_preview_limit_the_owner_is_told_so_not_sent_to_the_contact_details(monkeypatch):
+    called = []
+    monkeypatch.setattr(bots, "_spend_one", lambda i: asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_preview", lambda i: asyncio.sleep(0, False))
+    monkeypatch.setattr(bots, "_complete", lambda *a: called.append(a))
+    out = await bots.answer(BOT, [{"role": "user", "content": "hi"}], preview=True)
+    assert out == bots.PREVIEW_RESTING and not called
+    assert "contact details" not in out and str(bots.PREVIEW_CAP) in out
+    assert "Visitors on your site are not affected" in out
+
+
+def test_the_preview_limit_is_its_own_count_in_one_statement():
+    import inspect
+    src = inspect.getsource(bots._spend_preview)
+    assert "preview_answers < :cap" in src and "RETURNING preview_answers" in src
+    assert "< daily_cap" not in src and "SET answers" not in src
+    assert 0 < bots.PREVIEW_CAP < bots.DAILY_CAP
+
+
+def test_the_preview_route_asks_as_a_preview(monkeypatch):
+    seen = {}
+
+    async def fake_answer(bot, messages, *, preview=False):
+        seen["preview"] = preview
+        return "ok"
+    monkeypatch.setattr(bots, "get", lambda e, b: asyncio.sleep(0, dict(BOT)))
+    monkeypatch.setattr(bots, "answer", fake_answer)
+    app = FastAPI()
+    app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
+    r = TestClient(app).post(f"/api/tasks/sitebots/{BOT['id']}/ask",
+                             headers={"X-User-Email": "owner@example.com"},
+                             json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200 and r.json() == {"answer": "ok"} and seen == {"preview": True}
+
+
 def test_the_cap_is_one_statement_so_two_visitors_cannot_take_the_last_one():
     import inspect
     src = inspect.getsource(bots._spend_one)

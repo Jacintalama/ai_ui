@@ -6,7 +6,8 @@ The owner, signed in:
     GET    /api/tasks/sitebots/{id}
     PATCH  /api/tasks/sitebots/{id}          facts, name, greeting, colour, domains, daily_cap, enabled
     POST   /api/tasks/sitebots/{id}/reread   fresh facts from the site, not saved
-    POST   /api/tasks/sitebots/{id}/ask      the preview, on or off
+    POST   /api/tasks/sitebots/{id}/ask      the preview, on or off, with its own
+                                             daily limit apart from the visitors'
     DELETE /api/tasks/sitebots/{id}
 
 A visitor, from the owner's site (public; the key only names the chatbot):
@@ -102,7 +103,7 @@ async def preview(bid: str, body: AskBody, user: CurrentUser = Depends(current_u
     if not bot:
         raise HTTPException(status_code=404, detail="That chatbot was not found.")
     bot["user_email"] = user.email
-    return {"answer": await bots.answer(bot, body.messages)}
+    return {"answer": await bots.answer(bot, body.messages, preview=True)}
 
 
 @router.delete("/sitebots/{bid}")
