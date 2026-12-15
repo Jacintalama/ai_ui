@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="description" content="A chatbot for your own website, made from your website.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Website chatbots</title>
+  <link rel="alternate icon" href="/static/favicon.png" crossorigin="use-credentials">
+  <style>
+/* Hallmark · v2.0.0 · build · scope: app · genre: modern-minimal
+   theme: creations.html's dark system; a list, then one chatbot with its preview. */
+    :root[data-theme="dark"] {
+      --bg: #0a0a0b; --surface: #141416; --hover: #1c1c20; --border: #27272d; --border-2: #3d3d47;
+      --text: #ededee; --muted: #90909b; --danger: #ff8f8f; --focus: #b9c4ff; --paper: #fdfdfe;
+      --ok: #8fe3a8; --stage-a: #111114; --stage-b: #0d0d10;
+      --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { overflow-x: clip; }
+    body { background: var(--bg); color: var(--text); font-family: var(--font-ui);
+           font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+    [hidden] { display: none !important; }
+    h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+    h2 { font-size: 15px; font-weight: 600; text-wrap: balance; }
+    button { font: inherit; font-size: 13px; color: var(--text); background: var(--surface);
+      border: 1px solid var(--border-2); border-radius: 8px; min-height: 32px; padding: 0 12px; cursor: pointer; }
+    button:hover { background: var(--hover); }
+    button:active { background: var(--border); }
+    button { white-space: nowrap; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    button.main { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+    button.main:hover { background: var(--paper); }
+    button:disabled { background: var(--hover); color: var(--muted); border-color: var(--border); cursor: not-allowed; }
+    button.danger { color: var(--danger); }
+    input, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-2);
+      border-radius: 8px; padding: 8px 12px; min-width: 0; width: 100%; }
+    textarea { resize: vertical; font-size: 13px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 4px; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 40px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .make { display: flex; gap: 8px; margin: 20px 0 8px; max-width: 640px; }
+    .say { min-height: 20px; font-size: 13px; color: var(--muted); }
+    .say.bad { color: var(--danger); }
+    .bots { display: grid; gap: 8px; margin-top: 16px; }
+    .bot { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--surface);
+           border: 1px solid var(--border); border-radius: 12px; text-align: left; width: 100%; min-height: 56px; }
+    .bot .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+    .bot .n { font-weight: 600; }
+    .bot .u { color: var(--muted); font-size: 12px; }
+    .state { margin-left: auto; font-size: 12px; color: var(--muted); }
+    .state.on { color: var(--ok); }
+    .edit { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; margin-top: 20px; }
+    .pane { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; }
+    .stage { position: relative; height: 600px; background: repeating-linear-gradient(45deg, var(--stage-a) 0 12px, var(--stage-b) 12px 24px);
+             border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .stage p { padding: 16px; color: var(--muted); font-size: 12px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .two { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
+    pre { font-family: var(--font-mono); font-size: 12px; background: var(--bg); border: 1px solid var(--border-2);
+          border-radius: 8px; padding: 12px; white-space: pre-wrap; word-break: break-all; margin-top: 8px; }
+    .live { margin-top: 20px; }
+    .back { margin-bottom: 8px; }
+    @media (max-width: 900px) { .edit { grid-template-columns: 1fr; } .wrap { padding: 20px; } }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section id="list">
+      <h1>Website chatbots</h1>
+      <p class="sub">Your website, read into a chatbot you try here first.</p>
+      <form class="make" id="make">
+        <input id="url" type="text" placeholder="yoursite.com" aria-label="Your website's address" maxlength="500" required>
+        <button class="main" id="go" type="submit">Make chatbot</button>
+      </form>
+      <p class="say" id="say" role="status"></p>
+      <div class="bots" id="bots"></div>
+    </section>
+
+    <section id="one" hidden>
+      <button class="back" id="back" type="button">&larr; All chatbots</button>
+      <h1 id="title"></h1>
+      <p class="sub" id="site"></p>
+      <div class="edit">
+        <div class="pane">
+          <h2>What it knows</h2>
+          <p class="sub">It answers only from this. Fix anything wrong, add anything missing, then save.</p>
+          <label for="facts">Facts</label>
+          <textarea id="facts" rows="16" maxlength="12000"></textarea>
+          <label for="greeting">First message</label>
+          <input id="greeting" type="text" maxlength="200">
+          <div class="two">
+            <div><label for="name">Name</label><input id="name" type="text" maxlength="80"></div>
+            <div><label for="colour">Colour</label><input id="colour" type="color"></div>
+          </div>
+          <label for="domains">Sites it may appear on (comma separated)</label>
+          <input id="domains" type="text">
+          <label for="cap">Answers per day</label>
+          <input id="cap" type="number" min="1" max="1000">
+          <div class="bar">
+            <button class="main" id="save" type="button">Save</button>
+            <button id="reread" type="button">Read my site again</button>
+            <button class="danger" id="del" type="button">Delete</button>
+          </div>
+          <p class="say" id="say2" role="status"></p>
+          <div class="live" id="live"></div>
+        </div>
+        <div>
+          <h2>Preview</h2>
+          <p class="sub">Exactly what visitors get. Answers here count toward today's limit.</p>
+          <div class="stage" id="stage"><p>Your website</p></div>
+          <div class="bar">
+            <button class="main" id="on" type="button">Looks good, put it on my site</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/tasks/static/sitebot.js?v=1"></script>
+  <script>
+    (function () {
+      "use strict";
+      var API = "/api/tasks/sitebots";
+      var BASE = location.origin;
+      var $ = function (id) { return document.getElementById(id); };
+      var now = null, bubble = null;
+
+      function call(method, path, body) {
+        var h = { Accept: "application/json" };
+        if (body) h["Content-Type"] = "application/json";
+        try { var t = localStorage.getItem("token"); if (t) h.Authorization = "Bearer " + t; } catch (e) { /* cookie */ }
+        return fetch(API + path, { method: method, headers: h, credentials: "same-origin",
+          body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+              if (r.ok) return d;
+              var err = new Error(typeof d.detail === "string" ? d.detail : "Something went wrong (" + r.status + ").");
+              throw err;
+            });
+          });
+      }
+      function tell(id, text, bad) { var s = $(id); s.textContent = text || ""; s.classList.toggle("bad", !!bad); }
+
+      function list() {
+        $("one").hidden = true; $("list").hidden = false;
+        call("GET", "").then(function (d) {
+          var box = $("bots"); box.textContent = "";
+          (d.bots || []).forEach(function (b) {
+            var row = document.createElement("button");
+            row.type = "button"; row.className = "bot";
+            var dot = document.createElement("span"); dot.className = "dot"; dot.style.background = b.colour;
+            var txt = document.createElement("span");
+            var n = document.createElement("div"); n.className = "n"; n.textContent = b.name;
+            var u = document.createElement("div"); u.className = "u"; u.textContent = b.site_url;
+            txt.appendChild(n); txt.appendChild(u);
+            var st = document.createElement("span"); st.className = "state" + (b.enabled ? " on" : "");
+            st.textContent = b.enabled ? "On your site" : "Preview only";
+            row.appendChild(dot); row.appendChild(txt); row.appendChild(st);
+            row.addEventListener("click", function () { show(b); });
+            box.appendChild(row);
+          });
+        }, function (e) { tell("say", e.message, true); });
+      }
+
+      function embedLine(b) {
+        return '<script src="' + BASE + '/tasks/static/sitebot.js" data-key="' + b.public_key + '" async><\/script>';
+      }
+
+      function showLive(b) {
+        var box = $("live"); box.textContent = "";
+        if (!b.enabled) return;
+        var h = document.createElement("h2"); h.textContent = "On your site";
+        var p1 = document.createElement("p"); p1.className = "sub";
+        p1.textContent = "Paste this line before </body> on every page where the chat should appear:";
+        var pre1 = document.createElement("pre"); pre1.textContent = embedLine(b);
+        var p2 = document.createElement("p"); p2.className = "sub"; p2.style.marginTop = "12px";
+        p2.textContent = "Webhook, for your own server or tools. Keep it secret. POST {\"message\": \"...\"} and the reply is {\"answer\": \"...\"}:";
+        var pre2 = document.createElement("pre"); pre2.textContent = BASE + "/api/tasks/sitebot/hook/" + b.hook_key;
+        var p3 = document.createElement("p"); p3.className = "sub"; p3.style.marginTop = "12px";
+        p3.textContent = "Answered today: " + b.answers_today + " of " + b.daily_cap + ".";
+        var off = document.createElement("button"); off.type = "button"; off.textContent = "Take it off my site";
+        off.style.marginTop = "10px";
+        off.addEventListener("click", function () { patch({ enabled: false }, "It is off. The bubble is gone from your site."); });
+        [h, p1, pre1, p2, pre2, p3, off].forEach(function (n) { box.appendChild(n); });
+      }
+
+      function preview(b) {
+        var stage = $("stage");
+        if (bubble) bubble.host.remove();
+        try { sessionStorage.removeItem("iositebot:preview"); } catch (e) { /* fine */ }
+        bubble = window.IOSiteBot.mount({ into: stage, inline: true, name: b.name, greeting: b.greeting,
+          colour: b.colour, startOpen: true,
+          ask: function (messages) {
+            return call("POST", "/" + b.id + "/ask", { messages: messages }).then(function (d) { return d.answer || ""; });
+          } });
+      }
+
+      function show(b) {
+        now = b;
+        $("list").hidden = true; $("one").hidden = false;
+        $("title").textContent = b.name;
+        $("site").textContent = b.site_url;
+        $("facts").value = b.facts; $("greeting").value = b.greeting; $("name").value = b.name;
+        $("colour").value = b.colour; $("domains").value = (b.domains || []).join(", ");
+        $("cap").value = b.daily_cap;
+        $("on").hidden = b.enabled;
+        tell("say2", "");
+        showLive(b);
+        preview(b);
+      }
+
+      function patch(changes, done) {
+        return call("PATCH", "/" + now.id, changes).then(function (b) { show(b); tell("say2", done); },
+          function (e) { tell("say2", e.message, true); });
+      }
+
+      $("make").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var url = $("url").value.trim(); if (!url) return;
+        $("go").disabled = true;
+        tell("say", "Reading your site and writing its facts. This takes up to a minute.");
+        call("POST", "", { url: url }).then(function (b) {
+          $("go").disabled = false; $("url").value = ""; tell("say", "");
+          show(b);
+          tell("say2", "Read " + (b.pages_read || 1) + " page(s). Check the facts, then try it in the preview.");
+        }, function (e) { $("go").disabled = false; tell("say", e.message, true); });
+      });
+      $("back").addEventListener("click", list);
+      $("save").addEventListener("click", function () {
+        patch({ facts: $("facts").value, greeting: $("greeting").value, name: $("name").value,
+                colour: $("colour").value, domains: $("domains").value.split(","),
+                daily_cap: $("cap").value }, "Saved. The preview uses the new facts.");
+      });
+      $("reread").addEventListener("click", function () {
+        var b = $("reread"); b.disabled = true;
+        tell("say2", "Reading your site again…");
+        call("POST", "/" + now.id + "/reread").then(function (d) {
+          b.disabled = false;
+          $("facts").value = d.facts;
+          tell("say2", "New facts from " + d.pages_read + " page(s) are in the box. Nothing is saved until you press Save.");
+        }, function (e) { b.disabled = false; tell("say2", e.message, true); });
+      });
+      $("del").addEventListener("click", function () {
+        if (!confirm("Delete " + now.name + "? The chat disappears from your site at once.")) return;
+        call("DELETE", "/" + now.id).then(list, function (e) { tell("say2", e.message, true); });
+      });
+      $("on").addEventListener("click", function () {
+        patch({ enabled: true }, "It is on. Paste the line below into your site.");
+      });
+
+      list();
+    })();
+  </script>
+</body>
+</html>
