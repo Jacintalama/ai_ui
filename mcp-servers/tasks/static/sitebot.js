@@ -253,11 +253,15 @@
         [fName, fEmail, fPhone, fNote].forEach(function (f) { f.value = ""; });
         showForm(false);
         say("assistant", String((d && d.thanks) || ("Thanks! " + who + " will get back to you.")));
+        return true;
       }, function (x) {
         err.textContent = (x && x.message) || "Sorry, that did not send. Please try again.";
-      }).then(function () {
+        return false;
+      }).then(function (ok) {
         post.disabled = false;
         post.textContent = "Send";
+        // A disabled button drops focus to the page; put it back in the form.
+        if (!ok) post.focus();
       });
     });
 
