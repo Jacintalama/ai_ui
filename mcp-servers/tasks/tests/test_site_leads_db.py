@@ -7,12 +7,19 @@ read as nothing, the 30-day sweep keeping leads, and the cascade. Every row
 belongs to a chatbot made here with a unique owner, deleted at the end.
 """
 import asyncio
+import os
 import uuid
 
 import pytest
 
 import site_chatbot as bots
 import site_leads
+
+# The unit job runs with no database; the other *_db.py files are left out
+# of it in ci.yml, this one skips itself instead.
+pytestmark = pytest.mark.skipif(
+    os.environ.get("AIUI_SKIP_DB") == "1",
+    reason="AIUI_SKIP_DB=1: the database tier is not run here")
 
 KEY = "dGVzdC10YWItaWQtZm9yLWxlYWRz"
 
