@@ -148,6 +148,86 @@ def test_the_preview_route_asks_as_a_preview(monkeypatch):
     assert r.status_code == 200 and r.json() == {"answer": "ok"} and seen == {"preview": True}
 
 
+# ---------------------------------------------------------------- one visitor's limit
+
+@pytest.mark.parametrize("headers, peer, want", [
+    ({"cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "198.51.100.1"}, "172.18.0.5", "203.0.113.7"),
+    ({"x-forwarded-for": "198.51.100.1, 172.18.0.2"}, "172.18.0.5", "198.51.100.1"),
+    ({"cf-connecting-ip": "not an address", "x-forwarded-for": "198.51.100.1"}, "172.18.0.5", "198.51.100.1"),
+    ({"cf-connecting-ip": " 2001:db8::1 "}, None, "2001:db8::1"),
+    ({}, "172.18.0.5", "172.18.0.5"),
+    ({"x-forwarded-for": "<script>"}, None, ""),
+])
+def test_a_visitor_is_known_by_cloudflares_address_then_the_first_forwarded_hop(headers, peer, want):
+    assert bots.visitor_address(headers, peer) == want
+
+
+def test_what_is_kept_is_a_hash_per_chatbot_never_the_address():
+    a = bots.visitor_key(BOT["id"], "203.0.113.7")
+    assert a and "203.0.113.7" not in a and len(a) == 32
+    assert a == bots.visitor_key(BOT["id"], "203.0.113.7")
+    assert a != bots.visitor_key("another-bot", "203.0.113.7")
+    assert a != bots.visitor_key(BOT["id"], "203.0.113.8")
+    assert bots.visitor_key(BOT["id"], "") == ""
+
+
+async def test_past_their_hourly_limit_a_visitor_is_told_and_spends_nothing_of_the_day(monkeypatch):
+    spent, called = [], []
+    monkeypatch.setattr(bots, "_spend_visitor", lambda i, v: spent.append(("visitor", v)) or asyncio.sleep(0, False))
+    monkeypatch.setattr(bots, "_spend_one", lambda i: spent.append("day") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_complete", lambda *a: called.append(a))
+    out = await bots.answer(BOT, [{"role": "user", "content": "hi"}], visitor="abc")
+    assert out == bots.VISITOR_RESTING and spent == [("visitor", "abc")] and not called
+    assert "try again in a little while" in out and "contact details" in out
+
+
+async def test_a_visitor_within_their_limit_spends_one_of_theirs_then_one_of_the_day(monkeypatch):
+    spent = []
+    monkeypatch.setattr(bots, "_spend_visitor", lambda i, v: spent.append("visitor") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_one", lambda i: spent.append("day") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_preview", lambda i: spent.append("preview") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_token_for", lambda e: asyncio.sleep(0, "tok"))
+    monkeypatch.setattr(bots, "_complete", lambda *a: asyncio.sleep(0, "We open at 7am."))
+    assert await bots.answer(BOT, [{"role": "user", "content": "hi"}], visitor="abc") == "We open at 7am."
+    assert spent == ["visitor", "day"]
+    spent.clear()
+    await bots.answer(BOT, [{"role": "user", "content": "hi"}])                 # the webhook
+    await bots.answer(BOT, [{"role": "user", "content": "hi"}], preview=True)   # the owner
+    assert spent == ["day", "preview"]
+
+
+def test_the_visitor_count_is_one_statement_per_hour():
+    import inspect
+    src = inspect.getsource(bots._spend_visitor)
+    assert "ON CONFLICT (bot_id, visitor, hour)" in src and "v.answers < :cap" in src
+    assert "date_trunc('hour', now())" in src
+    assert 0 < bots.VISITOR_HOURLY < bots.DAILY_CAP
+
+
+def test_the_route_counts_each_visitor_by_their_own_address(monkeypatch):
+    seen = []
+
+    async def fake_answer(bot, messages, *, preview=False, visitor=""):
+        seen.append(visitor)
+        return "ok"
+    monkeypatch.setattr(bots, "by_public_key", lambda k: asyncio.sleep(0, dict(BOT)))
+    monkeypatch.setattr(bots, "answer", fake_answer)
+    app = FastAPI()
+    app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
+    c = TestClient(app)
+    for ip in ("203.0.113.7", "203.0.113.7", "198.51.100.9"):
+        r = c.post("/api/tasks/sitebot/sb_abc/ask", json={"messages": [{"role": "user", "content": "hi"}]},
+                   headers={"Origin": "https://rosasbakery.com", "CF-Connecting-IP": ip})
+        assert r.status_code == 200
+    assert seen[0] == seen[1] == bots.visitor_key(BOT["id"], "203.0.113.7")
+    assert seen[2] == bots.visitor_key(BOT["id"], "198.51.100.9") != seen[0]
+    # The webhook is the owner's own server: no visitor limit.
+    seen.clear()
+    monkeypatch.setattr(bots, "by_hook_key", lambda k: asyncio.sleep(0, dict(BOT)))
+    c.post("/api/tasks/sitebot/hook/sbh_secret", json={"message": "hi"}, headers={"CF-Connecting-IP": "203.0.113.7"})
+    assert seen == [""]
+
+
 def test_the_cap_is_one_statement_so_two_visitors_cannot_take_the_last_one():
     import inspect
     src = inspect.getsource(bots._spend_one)
@@ -229,7 +309,7 @@ def client(monkeypatch):
     monkeypatch.setattr(bots, "by_public_key", lambda k: asyncio.sleep(0, rows.get(k)))
     monkeypatch.setattr(bots, "by_hook_key",
                         lambda k: asyncio.sleep(0, dict(BOT) if k == "sbh_secret" else None))
-    monkeypatch.setattr(bots, "answer", lambda bot, m: asyncio.sleep(0, "We open at 7am."))
+    monkeypatch.setattr(bots, "answer", lambda bot, m, **kw: asyncio.sleep(0, "We open at 7am."))
     app = FastAPI()
     app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
     return TestClient(app)

@@ -18,6 +18,9 @@ A visitor, from the owner's site (public; the key only names the chatbot):
 Another server (public; the hook key IS the secret):
     POST    /api/tasks/sitebot/hook/{hook_key}  {message} or {messages}
 
+A visitor has VISITOR_HOURLY answers an hour on each chatbot, counted by
+their address (site_chatbot.visitor_address), on top of the daily cap.
+
 Answered only when the chatbot is on, and in a browser only when the page's
 Origin is one of its domains. Off, unknown and a wrong site all read the
 same: 404, so a key says nothing about whether it exists.
@@ -156,7 +159,9 @@ async def ask(key: str, body: AskBody, request: Request):
     bot, origin = await _for_visitor(key, request)
     if not bot:
         return JSONResponse(_GONE, status_code=404)
-    return JSONResponse({"answer": await bots.answer(bot, body.messages)},
+    who = bots.visitor_key(bot["id"], bots.visitor_address(
+        request.headers, request.client.host if request.client else ""))
+    return JSONResponse({"answer": await bots.answer(bot, body.messages, visitor=who)},
                         headers=_cors(origin))
 
 
