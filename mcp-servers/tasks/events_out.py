@@ -9,6 +9,7 @@ platform POSTs there when something of theirs happens:
     approval.requested    an agent stopped to ask
     approval.decided      a question was answered
     minutes.taken         a meeting left minutes behind
+    sitebot.lead          a visitor left their details in a website chatbot
 
 Each post is JSON, {"event", "at", "id", "data"}, signed with the hook's
 secret: X-IO-Signature is "sha256=" and the HMAC-SHA256 of the body, so a
@@ -36,7 +37,8 @@ import httpx
 logger = logging.getLogger("events_out")
 
 EVENTS = ("build.finished", "schedule.finished", "automation.finished",
-          "approval.requested", "approval.decided", "minutes.taken")
+          "approval.requested", "approval.decided", "minutes.taken",
+          "sitebot.lead")
 ALL = "*"
 MAX_HOOKS = 5
 MAX_URL = 2000

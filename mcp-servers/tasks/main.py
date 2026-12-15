@@ -187,6 +187,15 @@ async def lifespan(app: FastAPI):
     # people make, which leaves out every connector nobody used this week:
     # a GitHub token answered 401 for days here while the card said
     # Connected. Same guard as the pollers above.
+    # Website chatbots keep visitors' chats 30 days (2026-12-15). Same guard
+    # as the loops above.
+    try:
+        from site_chatbot_leads import cleanup_loop as sitebot_cleanup_loop
+        asyncio.create_task(sitebot_cleanup_loop())
+        logger.info("site chatbot clean-up scheduled")
+    except Exception as exc:                                # noqa: BLE001
+        logger.warning("site chatbot clean-up NOT started: %s", exc)
+
     try:
         from connection_sweep import sweep_loop
         asyncio.create_task(sweep_loop())

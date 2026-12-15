@@ -61,6 +61,24 @@
           border-radius: 8px; padding: 12px; white-space: pre-wrap; word-break: break-all; margin-top: 8px; }
     .live { margin-top: 20px; }
     .back { margin-bottom: 8px; }
+    .new { margin-left: 8px; font-size: 12px; color: var(--ok); }
+    .visitors { margin-top: 28px; }
+    .tabs { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+    .tabs button[aria-selected="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    td.msg { white-space: pre-wrap; word-break: break-word; max-width: 360px; }
+    tr.unseen td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+    .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+    .talk { display: grid; gap: 8px; margin-top: 12px; }
+    .talk div { padding: 8px 12px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; max-width: 80%; }
+    .talk .q { background: var(--hover); justify-self: end; }
+    .talk .a { border: 1px solid var(--border-2); justify-self: start; }
+    .talk time { display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+    .bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; margin-top: 12px; }
+    .bars span { flex: 1; background: var(--focus); border-radius: 3px 3px 0 0; min-height: 1px; }
+    .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 4px; }
     @media (max-width: 900px) { .edit { grid-template-columns: 1fr; } .wrap { padding: 20px; } }
   </style>
 </head>
@@ -114,10 +132,21 @@
           </div>
         </div>
       </div>
+
+      <section class="visitors" aria-labelledby="vh">
+        <h2 id="vh">Visitors</h2>
+        <p class="sub" id="vsub"></p>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" id="t-leads" aria-selected="true">Leads</button>
+          <button type="button" role="tab" id="t-chats" aria-selected="false">Chats</button>
+          <button type="button" role="tab" id="t-days" aria-selected="false">Answers per day</button>
+        </div>
+        <div class="pane" id="vbox" role="tabpanel"></div>
+      </section>
     </section>
   </main>
 
-  <script src="/tasks/static/sitebot.js?v=1"></script>
+  <script src="/tasks/static/sitebot.js?v=2"></script>
   <script>
     (function () {
       "use strict";
@@ -155,6 +184,11 @@
             txt.appendChild(n); txt.appendChild(u);
             var st = document.createElement("span"); st.className = "state" + (b.enabled ? " on" : "");
             st.textContent = b.enabled ? "On your site" : "Preview only";
+            if (b.new_leads) {
+              var nl = document.createElement("span"); nl.className = "new";
+              nl.textContent = b.new_leads + (b.new_leads === 1 ? " new lead" : " new leads");
+              txt.appendChild(nl);
+            }
             row.appendChild(dot); row.appendChild(txt); row.appendChild(st);
             row.addEventListener("click", function () { show(b); });
             box.appendChild(row);
@@ -191,7 +225,10 @@
         bubble = window.IOSiteBot.mount({ into: stage, inline: true, name: b.name, greeting: b.greeting,
           colour: b.colour, startOpen: true,
           ask: function (messages) {
-            return call("POST", "/" + b.id + "/ask", { messages: messages }).then(function (d) { return d.answer || ""; });
+            return call("POST", "/" + b.id + "/ask", { messages: messages });
+          },
+          lead: function () {
+            return Promise.resolve("In the preview nothing is saved. On your site, the details would appear under Leads below.");
           } });
       }
 
@@ -207,7 +244,154 @@
         tell("say2", "");
         showLive(b);
         preview(b);
+        tab(b.new_leads ? "leads" : (tabNow || "leads"));
       }
+
+      // --- visitors: leads, chats, answers per day ---------------------------------
+      var tabNow = "leads";
+      function cell(tr, text, cls) {
+        var td = document.createElement("td"); td.textContent = text == null ? "" : String(text);
+        if (cls) td.className = cls; tr.appendChild(td); return td;
+      }
+      function when(iso) {
+        if (!iso) return "";
+        var d = new Date(iso);
+        return isNaN(d) ? String(iso) : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      }
+      function empty(text) { var p = document.createElement("p"); p.className = "empty"; p.textContent = text; return p; }
+      function tab(name, cid) {
+        tabNow = name;
+        ["leads", "chats", "days"].forEach(function (n) {
+          $("t-" + n).setAttribute("aria-selected", n === name ? "true" : "false");
+        });
+        var box = $("vbox"); box.textContent = "";
+        var id = now.id;
+        if (name === "leads") {
+          $("vsub").textContent = "What visitors typed into the form in the chat. Kept until you delete them.";
+          call("GET", "/" + id + "/leads").then(function (d) { if (now.id === id) showLeads(d.leads || []); },
+            function (e) { box.appendChild(empty(e.message)); });
+        } else if (name === "chats") {
+          $("vsub").textContent = "What visitors asked on your site and what it answered. Each chat is kept 30 days after its last message.";
+          if (cid) { openChat(cid); return; }
+          call("GET", "/" + id + "/chats").then(function (d) { if (now.id === id) showChats(d.chats || []); },
+            function (e) { box.appendChild(empty(e.message)); });
+        } else {
+          $("vsub").textContent = "Answers given each day, the preview included, for the last 30 days.";
+          call("GET", "/" + id + "/days").then(function (d) { if (now.id === id) showDays(d.days || []); },
+            function (e) { box.appendChild(empty(e.message)); });
+        }
+      }
+      function showLeads(leads) {
+        var box = $("vbox"); box.textContent = "";
+        if (!leads.length) { box.appendChild(empty("No leads yet. A visitor can leave their details from the chat on your site.")); return; }
+        var bar = document.createElement("div"); bar.className = "bar"; bar.style.margin = "0 0 12px";
+        var dl = document.createElement("button"); dl.type = "button"; dl.textContent = "Download as CSV";
+        dl.addEventListener("click", downloadCsv);
+        bar.appendChild(dl); box.appendChild(bar);
+        var t = document.createElement("table");
+        var hr = document.createElement("tr");
+        ["When", "Name", "Email", "Phone", "Message", ""].forEach(function (h) { var th = document.createElement("th"); th.textContent = h; hr.appendChild(th); });
+        t.appendChild(hr);
+        leads.forEach(function (l) {
+          var tr = document.createElement("tr"); if (l.new) tr.className = "unseen";
+          cell(tr, when(l.created_at)); cell(tr, l.name); cell(tr, l.email); cell(tr, l.phone); cell(tr, l.message, "msg");
+          var td = cell(tr, "");
+          if (l.chat_id) {
+            var open = document.createElement("button"); open.type = "button"; open.textContent = "Chat";
+            open.addEventListener("click", function () { tab("chats", l.chat_id); });
+            td.appendChild(open);
+          }
+          var del = document.createElement("button"); del.type = "button"; del.className = "danger"; del.textContent = "Delete";
+          del.style.marginLeft = "6px";
+          del.addEventListener("click", function () {
+            if (!confirm("Delete this lead? It cannot be brought back.")) return;
+            call("DELETE", "/" + now.id + "/leads/" + l.id).then(function () { tab("leads"); },
+              function (e) { tell("say2", e.message, true); });
+          });
+          td.appendChild(del);
+          t.appendChild(tr);
+        });
+        box.appendChild(t);
+        if (leads.some(function (l) { return l.new; })) {
+          call("POST", "/" + now.id + "/leads/seen").then(function () { now.new_leads = 0; }, function () { /* next time */ });
+        }
+      }
+      function downloadCsv() {
+        var h = {};
+        try { var tk = localStorage.getItem("token"); if (tk) h.Authorization = "Bearer " + tk; } catch (e) { /* cookie */ }
+        fetch(API + "/" + now.id + "/leads.csv", { headers: h, credentials: "same-origin" }).then(function (r) {
+          if (!r.ok) throw new Error("The CSV could not be made (" + r.status + ").");
+          return r.blob();
+        }).then(function (blob) {
+          var a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+          a.download = (now.name || "chatbot").replace(/[^A-Za-z0-9]+/g, "-").toLowerCase() + "-leads.csv";
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+        }, function (e) { tell("say2", e.message, true); });
+      }
+      function showChats(chats) {
+        var box = $("vbox"); box.textContent = "";
+        if (!chats.length) { box.appendChild(empty("No chats in the last 30 days.")); return; }
+        var t = document.createElement("table");
+        var hr = document.createElement("tr");
+        ["Last message", "First question", "Questions", ""].forEach(function (h) { var th = document.createElement("th"); th.textContent = h; hr.appendChild(th); });
+        t.appendChild(hr);
+        chats.forEach(function (c) {
+          var tr = document.createElement("tr");
+          cell(tr, when(c.updated_at)); cell(tr, (c.first || "").slice(0, 140), "msg");
+          cell(tr, c.turns + (c.has_lead ? " · left details" : ""));
+          var td = cell(tr, "");
+          var open = document.createElement("button"); open.type = "button"; open.textContent = "Read";
+          open.addEventListener("click", function () { openChat(c.id); });
+          td.appendChild(open);
+          t.appendChild(tr);
+        });
+        box.appendChild(t);
+      }
+      function openChat(cid) {
+        var box = $("vbox");
+        call("GET", "/" + now.id + "/chats/" + cid).then(function (c) {
+          box.textContent = "";
+          var bar = document.createElement("div"); bar.className = "bar"; bar.style.margin = "0";
+          var back = document.createElement("button"); back.type = "button"; back.textContent = "\u2190 All chats";
+          back.addEventListener("click", function () { tab("chats"); });
+          var del = document.createElement("button"); del.type = "button"; del.className = "danger"; del.textContent = "Delete chat";
+          del.addEventListener("click", function () {
+            if (!confirm("Delete this chat? It cannot be brought back.")) return;
+            call("DELETE", "/" + now.id + "/chats/" + cid).then(function () { tab("chats"); },
+              function (e) { tell("say2", e.message, true); });
+          });
+          bar.appendChild(back); bar.appendChild(del); box.appendChild(bar);
+          var talk = document.createElement("div"); talk.className = "talk";
+          (c.messages || []).forEach(function (m) {
+            var d = document.createElement("div"); d.className = m.role === "user" ? "q" : "a";
+            var tm = document.createElement("time"); tm.textContent = (m.role === "user" ? "Visitor" : now.name) + " · " + when(m.at);
+            d.appendChild(tm); d.appendChild(document.createTextNode(m.content || ""));
+            talk.appendChild(d);
+          });
+          box.appendChild(talk);
+        }, function (e) { box.textContent = ""; box.appendChild(empty(e.message)); });
+      }
+      function showDays(days) {
+        var box = $("vbox"); box.textContent = "";
+        var total = days.reduce(function (n, d) { return n + d.answers; }, 0);
+        var most = days.reduce(function (n, d) { return Math.max(n, d.answers); }, 0) || 1;
+        var head = document.createElement("p"); head.textContent = total + " answers in the last 30 days.";
+        box.appendChild(head);
+        var bars = document.createElement("div"); bars.className = "bars";
+        bars.setAttribute("role", "img");
+        bars.setAttribute("aria-label", days.map(function (d) { return d.day + ": " + d.answers; }).join(", "));
+        days.forEach(function (d) {
+          var b = document.createElement("span"); b.style.height = Math.round(100 * d.answers / most) + "%";
+          b.title = d.day + ": " + d.answers; bars.appendChild(b);
+        });
+        box.appendChild(bars);
+        var axis = document.createElement("div"); axis.className = "axis";
+        var a = document.createElement("span"); a.textContent = days.length ? days[0].day : "";
+        var z = document.createElement("span"); z.textContent = days.length ? days[days.length - 1].day : "";
+        axis.appendChild(a); axis.appendChild(z); box.appendChild(axis);
+      }
+      ["leads", "chats", "days"].forEach(function (n) { $("t-" + n).addEventListener("click", function () { tab(n); }); });
 
       function patch(changes, done) {
         return call("PATCH", "/" + now.id, changes).then(function (b) { show(b); tell("say2", done); },

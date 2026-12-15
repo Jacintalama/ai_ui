@@ -147,6 +147,7 @@ POSTs there when something of yours happens:
 | `approval.requested` | an agent stopped to ask |
 | `approval.decided` | a question was answered |
 | `minutes.taken` | a meeting left minutes behind |
+| `sitebot.lead` | a visitor left their details in one of your website chatbots |
 
 Each post is JSON, `{"event", "at", "id", "data"}`, with the header
 `X-IO-Event` naming the event and `X-IO-Signature` carrying

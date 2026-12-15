@@ -90,3 +90,100 @@ def test_off_or_on_the_wrong_site_it_shows_nothing(browser):
     page.wait_for_timeout(500)
     assert page.locator("button[aria-label^='Chat with']").count() == 0
     page.close()
+
+
+# ---------------------------------------------------------------- phase 2: chats and leads
+
+def _open2(browser, offer=True, lead_status=200):
+    """The owner's site again, with the answer offering the form and the
+    form's route recorded."""
+    page = browser.new_page()
+    asked, left = [], []
+    cors = {"Access-Control-Allow-Origin": "https://rosasbakery.com"}
+
+    def answer(route):
+        url = route.request.url
+        if url.startswith("https://rosasbakery.com"):
+            return route.fulfill(body=SITE, content_type="text/html")
+        if url.endswith("/sitebot.js"):
+            return route.fulfill(body=JS, content_type="application/javascript")
+        if route.request.method == "OPTIONS":
+            return route.fulfill(status=204, headers=dict(cors, **{
+                "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type"}))
+        if url.endswith("/config"):
+            return route.fulfill(headers=cors, content_type="application/json",
+                                 body=json.dumps({"name": "Rosa's Bakery", "greeting": "Hi!",
+                                                  "colour": "#aa3300"}))
+        if url.endswith("/ask"):
+            asked.append(json.loads(route.request.post_data))
+            return route.fulfill(headers=cors, content_type="application/json", body=json.dumps(
+                {"answer": "I'm not sure about wedding cakes.", "offer_contact": offer}))
+        if url.endswith("/lead"):
+            left.append(json.loads(route.request.post_data))
+            if lead_status != 200:
+                return route.fulfill(status=lead_status, headers=cors, content_type="application/json",
+                                     body=json.dumps({"detail": "That email address does not look right."}))
+            return route.fulfill(headers=cors, content_type="application/json",
+                                 body=json.dumps({"message": "Thanks! Rosa's Bakery will get back to you."}))
+        return route.abort()
+    page.route("**/*", answer)
+    page.goto("https://rosasbakery.com/")
+    bubble = page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]")
+    bubble.wait_for()
+    bubble.click()
+    return page, asked, left
+
+
+def _ask(page, text):
+    page.get_by_label("Your question").fill(text)
+    page.get_by_label("Your question").press("Enter")
+    page.get_by_text("not sure about wedding cakes").last.wait_for()
+
+
+def test_the_visitor_is_told_the_chat_is_shared_and_the_tab_has_one_chat(browser):
+    page, asked, _ = _open2(browser)
+    assert page.get_by_text("Your chat is shared with Rosa's Bakery.").is_visible()
+    _ask(page, "Do you make wedding cakes?")
+    _ask(page, "And birthday cakes?")
+    ids = {a["chat"] for a in asked}
+    assert len(ids) == 1 and len(ids.pop()) == 32           # one random name for the tab
+    page.close()
+
+
+def test_when_not_sure_the_form_is_offered_and_sends_only_what_was_typed(browser):
+    page, asked, left = _open2(browser)
+    _ask(page, "Do you make wedding cakes?")
+    page.get_by_role("button", name="Leave your details for Rosa's Bakery").click()
+    page.get_by_label("Name").fill("Ana Cruz")
+    page.get_by_label("Email").fill("ana@cruz.ph")
+    page.get_by_label("Message (optional)").fill("A cake for 80 guests")
+    page.get_by_role("button", name="Send details").click()
+    page.get_by_text("Thanks! Rosa's Bakery will get back to you.").wait_for()
+    assert left == [{"name": "Ana Cruz", "email": "ana@cruz.ph", "phone": "",
+                     "message": "A cake for 80 guests", "website": "", "chat": asked[0]["chat"]}]
+    # Sent once: it is not offered again, and the visitor is back in the chat.
+    assert page.get_by_role("button", name="Leave your details for Rosa's Bakery").count() == 0
+    assert page.get_by_label("Your question").is_visible()
+    page.close()
+
+
+def test_the_form_needs_an_email_or_a_phone_and_shows_the_servers_sentence(browser):
+    page, _, left = _open2(browser, lead_status=400)
+    page.get_by_role("button", name="Leave your details", exact=True).click()
+    page.get_by_label("Name").fill("Ana")
+    page.get_by_role("button", name="Send details").click()
+    assert "email address or a phone number" in page.get_by_role("alert").text_content()
+    assert left == []                                        # nothing left the page
+    page.get_by_label("Email").fill("ana@")
+    page.get_by_role("button", name="Send details").click()
+    page.get_by_text("That email address does not look right.").wait_for()
+    page.get_by_role("button", name="Back to chat").click()
+    assert page.get_by_label("Your question").is_visible()
+    page.close()
+
+
+def test_a_plain_answer_does_not_push_the_form(browser):
+    page, _, _ = _open2(browser, offer=False)
+    _ask(page, "Do you make wedding cakes?")
+    assert page.get_by_role("button", name="Leave your details for Rosa's Bakery").count() == 0
+    page.close()

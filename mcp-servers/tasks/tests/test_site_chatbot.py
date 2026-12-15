@@ -184,6 +184,8 @@ def client(monkeypatch):
     monkeypatch.setattr(bots, "by_hook_key",
                         lambda k: asyncio.sleep(0, dict(BOT) if k == "sbh_secret" else None))
     monkeypatch.setattr(bots, "answer", lambda bot, m: asyncio.sleep(0, "We open at 7am."))
+    monkeypatch.setattr(bots, "reply", lambda bot, m: asyncio.sleep(0, {
+        "answer": "We open at 7am.", "offer_contact": False, "spent": True}))
     app = FastAPI()
     app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
     return TestClient(app)
@@ -192,7 +194,7 @@ def client(monkeypatch):
 def test_the_owners_site_gets_an_answer_and_the_cors_header(client):
     r = client.post("/api/tasks/sitebot/sb_abc/ask", headers={"Origin": "https://rosasbakery.com"},
                     json={"messages": [{"role": "user", "content": "hours?"}]})
-    assert r.status_code == 200 and r.json() == {"answer": "We open at 7am."}
+    assert r.status_code == 200 and r.json() == {"answer": "We open at 7am.", "offer_contact": False}
     assert r.headers["access-control-allow-origin"] == "https://rosasbakery.com"
 
 
