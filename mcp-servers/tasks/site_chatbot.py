@@ -40,6 +40,18 @@ NOT_SURE = ("Sorry, I could not answer that just now. Please try again in a "
 #: The day's answers are spent. Said to the visitor, so it names nobody.
 RESTING = ("This chat is resting for today. Please use the contact details on "
            "this site and someone will get back to you.")
+EMPTY = "Ask me a question about this business."
+#: The model ends a reply with one of these; they are cut before anyone sees
+#: them. [unsure]: the facts did not answer it. [contact]: the visitor wants
+#: to be got back to. Either offers the bubble's form, never the model's own
+#: questions: the form, not the model, takes a visitor's details.
+MARK = re.compile(r"\s*\[(unsure|contact)\]\s*", re.I)
+#: A visitor asking to be contacted, in case the model forgets its mark.
+WANTS_CONTACT = re.compile(
+    r"\b(call|ring|email|e-mail|text|contact|reach|phone)\s+me\b|\bget back to me\b|"
+    r"\b(a|an|free)\s+(quote|estimate)\b|\b(speak|talk)\s+(to|with)\s+(a|someone|somebody|"
+    r"a\s+person|a\s+human|the\s+owner|staff)\b|\bleave\s+(my|your)\s+(details|number|email)\b",
+    re.I)
 
 
 class Refused(Exception):
@@ -139,12 +151,24 @@ def facts_prompt(name: str, pages: list) -> list[dict]:
 
 
 def answer_prompt(bot: dict) -> str:
+    if bot.get("collect_leads", True):
+        unsure = ("- If the facts do not answer it, say you are not sure, say the "
+                  "visitor can leave their details here for someone to get back to "
+                  "them, and end your reply with [unsure]. Never invent a price, "
+                  "time, address, stock, booking or promise.\n"
+                  "- If the visitor asks to be contacted, called back, sent a quote "
+                  "or to leave their details, say they can leave them here and end "
+                  "your reply with [contact].\n"
+                  "- Never ask for the visitor's name, email or phone number "
+                  "yourself, and never repeat them back.\n")
+    else:
+        unsure = ("- If the facts do not answer it, say you are not sure, point to "
+                  "the contact details in the facts and end your reply with "
+                  "[unsure]. Never invent a price, time, address, stock, booking "
+                  "or promise.\n")
     return (
         f"You are the chat assistant on the website of {bot['name']}. You answer "
-        "visitors' questions using ONLY the facts below.\n"
-        "- If the facts do not answer it, say you are not sure and point to the "
-        "contact details in the facts. Never invent a price, time, address, "
-        "stock, booking or promise.\n"
+        "visitors' questions using ONLY the facts below.\n" + unsure +
         "- Two to four short sentences, friendly, in the visitor's language.\n"
         "- You cannot book, buy, send or change anything; say how the visitor "
         "can do it themselves.\n"
@@ -174,6 +198,20 @@ def clean_chat(messages) -> list[dict]:
     return out if out and out[-1]["role"] == "user" else []
 
 
+def read_marks(reply: str) -> tuple[str, bool, bool]:
+    """(the reply as the visitor sees it, it was unsure, the visitor wants
+    to be contacted). Think blocks and the marks are cut."""
+    reply = re.sub(r"<think>.*?</think>", "", reply or "", flags=re.S)
+    found = {m.lower() for m in MARK.findall(reply)}
+    reply = MARK.sub(" ", reply).strip()
+    reply = re.sub(r"[ \t]{2,}", " ", reply)
+    return reply, "unsure" in found, "contact" in found
+
+
+def wants_contact(question: str) -> bool:
+    return bool(WANTS_CONTACT.search(question or ""))
+
+
 def name_from(pages: list, url: str) -> str:
     t = (pages[0].title if pages else "") or ""
     t = re.split(r"\s[|\-:]\s", t)[0].strip()
@@ -184,7 +222,11 @@ def name_from(pages: list, url: str) -> str:
 
 _COLS = ("id::text AS id, name, site_url, facts, greeting, colour, domains, daily_cap, "
          "enabled, public_key, hook_key, CASE WHEN answers_day = current_date "
-         "THEN answers ELSE 0 END AS answers_today, created_at, updated_at")
+         "THEN answers ELSE 0 END AS answers_today, keep_chats, collect_leads, "
+         "created_at, updated_at")
+#: For the owner only: how many leads wait for them.
+_NEW_LEADS = ("(SELECT count(*) FROM tasks.site_chatbot_lead l WHERE l.bot_id = "
+              "site_chatbot.id AND l.status = 'new')::int AS new_leads")
 
 
 def is_id(v) -> bool:
@@ -196,15 +238,15 @@ def is_id(v) -> bool:
 
 
 async def list_for(email: str) -> list[dict]:
-    return await _run(f"SELECT {_COLS} FROM tasks.site_chatbot WHERE user_email = :e "
-                      "ORDER BY updated_at DESC", {"e": email})
+    return await _run(f"SELECT {_COLS}, {_NEW_LEADS} FROM tasks.site_chatbot "
+                      "WHERE user_email = :e ORDER BY updated_at DESC", {"e": email})
 
 
 async def get(email: str, bid: str) -> dict | None:
     if not is_id(bid):
         return None
-    rows = await _run(f"SELECT {_COLS} FROM tasks.site_chatbot WHERE id = :i AND user_email = :e",
-                      {"i": bid, "e": email})
+    rows = await _run(f"SELECT {_COLS}, {_NEW_LEADS} FROM tasks.site_chatbot "
+                      "WHERE id = :i AND user_email = :e", {"i": bid, "e": email})
     return rows[0] if rows else None
 
 
@@ -283,6 +325,10 @@ async def update(email: str, bid: str, changes: dict) -> dict:
             raise Refused("The daily limit must be a number.") from None
         sets.append("daily_cap = :cap")
         params["cap"] = max(1, min(cap, 1000))
+    for flag in ("keep_chats", "collect_leads"):
+        if flag in changes:
+            sets.append(f"{flag} = :{flag}")
+            params[flag] = bool(changes[flag])
     if "enabled" in changes:
         if changes["enabled"] and not (params.get("facts", bot["facts"]) or "").strip():
             raise Refused("The chatbot has no facts yet, so it cannot be turned on.")
@@ -332,28 +378,57 @@ async def by_hook_key(key: str) -> dict | None:
 
 async def _spend_one(bid: str) -> bool:
     """Count one answer against today's cap, in one statement so two
-    visitors at once cannot both take the last one."""
+    visitors at once cannot both take the last one. The same statement
+    counts it on the day's row for the owner's chart."""
     rows = await _run(
-        "UPDATE tasks.site_chatbot SET answers = CASE WHEN answers_day = current_date "
-        "THEN answers + 1 ELSE 1 END, answers_day = current_date WHERE id = :i "
-        "AND (answers_day <> current_date OR answers < daily_cap) RETURNING answers",
+        "WITH spent AS (UPDATE tasks.site_chatbot SET answers = CASE WHEN answers_day = "
+        "current_date THEN answers + 1 ELSE 1 END, answers_day = current_date WHERE id = :i "
+        "AND (answers_day <> current_date OR answers < daily_cap) RETURNING answers, id) "
+        "INSERT INTO tasks.site_chatbot_day AS d (bot_id, day, answers) "
+        "SELECT id, current_date, 1 FROM spent ON CONFLICT (bot_id, day) "
+        "DO UPDATE SET answers = d.answers + 1 RETURNING d.answers",
         {"i": bid})
     return bool(rows)
 
 
-async def answer(bot: dict, messages) -> str:
-    """The reply to a visitor. Never raises: what goes wrong is a sentence
-    the visitor can act on."""
+async def _record(bid: str, visitor_key: str, question: str, reply: str,
+                  unsure: bool, page: str) -> None:
+    import site_leads
+    await site_leads.record_turn(bid, visitor_key, question, reply, unsure, page)
+
+
+async def reply(bot: dict, messages, visitor_key: str | None = None,
+                page: str = "") -> dict:
+    """{"answer", "offer_contact"} for a visitor. Never raises: what goes
+    wrong is a sentence the visitor can act on. With a visitor_key and the
+    owner keeping chats, the turn is kept for the owner."""
+    leads = bool(bot.get("collect_leads", True))
     chat = clean_chat(messages)
     if not chat:
-        return "Ask me a question about this business."
+        return {"answer": EMPTY, "offer_contact": False}
     if not await _spend_one(bot["id"]):
-        return RESTING
+        # The form needs no model, so a resting chat can still take a lead.
+        return {"answer": RESTING, "offer_contact": leads}
     try:
-        reply = await _complete([{"role": "system", "content": answer_prompt(bot)}] + chat,
-                                await _token_for(bot["user_email"]), ANSWER_TIMEOUT_S)
+        raw = await _complete([{"role": "system", "content": answer_prompt(bot)}] + chat,
+                              await _token_for(bot["user_email"]), ANSWER_TIMEOUT_S)
     except Exception:                                       # noqa: BLE001
         logger.warning("site chatbot %s could not answer", bot["id"], exc_info=True)
-        return NOT_SURE
-    reply = re.sub(r"<think>.*?</think>", "", reply or "", flags=re.S).strip()
-    return reply[:2_000] or NOT_SURE
+        return {"answer": NOT_SURE, "offer_contact": leads}
+    text_, unsure, contact = read_marks(raw)
+    text_ = text_[:2_000]
+    if not text_:
+        text_, unsure = NOT_SURE, True
+    contact = contact or wants_contact(chat[-1]["content"])
+    if visitor_key and bot.get("keep_chats", True):
+        try:
+            await _record(bot["id"], visitor_key, chat[-1]["content"], text_, unsure, page)
+        except Exception:                                   # noqa: BLE001
+            # The visitor still gets their answer; only the owner's copy is lost.
+            logger.warning("site chatbot %s: the chat could not be kept", bot["id"], exc_info=True)
+    return {"answer": text_, "offer_contact": leads and (unsure or contact)}
+
+
+async def answer(bot: dict, messages) -> str:
+    """The reply as text alone: the preview's and the webhook's."""
+    return (await reply(bot, messages))["answer"]

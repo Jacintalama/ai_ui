@@ -61,7 +61,58 @@
           border-radius: 8px; padding: 12px; white-space: pre-wrap; word-break: break-all; margin-top: 8px; }
     .live { margin-top: 20px; }
     .back { margin-bottom: 8px; }
-    @media (max-width: 900px) { .edit { grid-template-columns: 1fr; } .wrap { padding: 20px; } }
+    .badge { font-size: 12px; font-weight: 600; color: var(--bg); background: var(--ok); border-radius: 999px;
+             padding: 1px 8px; white-space: nowrap; }
+    .tabs { display: flex; gap: 4px; margin-top: 16px; border-bottom: 1px solid var(--border); }
+    .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+                   color: var(--muted); min-height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; }
+    .tabs button:hover { color: var(--text); background: none; }
+    .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+    .check { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--text); cursor: pointer; }
+    .check input { width: 16px; height: 16px; margin-top: 2px; flex: none; accent-color: var(--text); }
+    .check .sub { display: block; }
+    .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0 12px; }
+    .tools .grow { flex: 1; }
+    .seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; min-height: 30px; }
+    .seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); font-weight: 600; }
+    .cards { display: grid; gap: 8px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+    .card.done { opacity: .7; }
+    .card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .card .who { font-weight: 600; font-size: 15px; }
+    .card .reach { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
+    .card a { color: var(--focus); text-underline-offset: 2px; }
+    .card .msg { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .card .meta { margin-top: 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+    .card .bar { margin-top: 10px; }
+    .empty { padding: 28px 16px; text-align: center; color: var(--muted); border: 1px dashed var(--border-2); border-radius: 12px; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 20px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+    .stat b { display: block; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .stat span { font-size: 12px; color: var(--muted); }
+    .chart { margin-top: 8px; }
+    .chart svg { display: block; width: 100%; height: 110px; }
+    .chart .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .chart .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+    .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin-top: 20px; }
+    .unsure li { list-style: none; display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+    .unsure li:first-child { border-top: 0; }
+    .unsure li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .chats { display: grid; gap: 6px; margin-top: 8px; }
+    .chat { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%; min-height: 52px; padding: 8px 12px; }
+    .chat[aria-current="true"] { border-color: var(--text); }
+    .chat .q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chat .when { font-size: 12px; color: var(--muted); }
+    .tag { font-size: 11px; border: 1px solid var(--border-2); border-radius: 999px; padding: 0 7px; color: var(--muted); white-space: nowrap; }
+    .tag.lead { color: var(--ok); border-color: var(--ok); }
+    .script { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto; margin-top: 12px; }
+    .turn { max-width: 88%; padding: 8px 11px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .turn.user { align-self: flex-end; background: var(--hover); border: 1px solid var(--border-2); }
+    .turn.assistant { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); }
+    .turn small { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    @media (max-width: 900px) { .edit, .split { grid-template-columns: 1fr; } .wrap { padding: 20px; }
+                                 .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   </style>
 </head>
 <body>
@@ -81,6 +132,12 @@
       <button class="back" id="back" type="button">&larr; All chatbots</button>
       <h1 id="title"></h1>
       <p class="sub" id="site"></p>
+      <div class="tabs" role="tablist" aria-label="This chatbot">
+        <button type="button" role="tab" id="t-setup" aria-controls="p-setup" aria-selected="true">Setup</button>
+        <button type="button" role="tab" id="t-leads" aria-controls="p-leads" aria-selected="false" tabindex="-1">Leads <span class="badge" id="newcount" hidden></span></button>
+        <button type="button" role="tab" id="t-chats" aria-controls="p-chats" aria-selected="false" tabindex="-1">Chats</button>
+      </div>
+      <div role="tabpanel" id="p-setup" aria-labelledby="t-setup">
       <div class="edit">
         <div class="pane">
           <h2>What it knows</h2>
@@ -97,6 +154,10 @@
           <input id="domains" type="text">
           <label for="cap">Answers per day</label>
           <input id="cap" type="number" min="1" max="1000">
+          <label class="check"><input id="leadsOn" type="checkbox">
+            <span>Let visitors leave their details<span class="sub">A small form in the chat for a name and an email or phone. It is offered when the chatbot is not sure or a visitor asks to be contacted.</span></span></label>
+          <label class="check"><input id="keepOn" type="checkbox">
+            <span>Keep visitors' chats for 30 days<span class="sub">So you can read what people ask. Visitors see a line saying the chat is shared with you.</span></span></label>
           <div class="bar">
             <button class="main" id="save" type="button">Save</button>
             <button id="reread" type="button">Read my site again</button>
@@ -114,17 +175,80 @@
           </div>
         </div>
       </div>
+      </div>
+
+      <div role="tabpanel" id="p-leads" aria-labelledby="t-leads" hidden>
+        <div class="tools">
+          <div class="seg" role="group" aria-label="Which leads">
+            <button type="button" id="f-new" aria-pressed="true">New</button>
+            <button type="button" id="f-all" aria-pressed="false">All</button>
+          </div>
+          <span class="grow"></span>
+          <button type="button" id="csv">Download CSV</button>
+        </div>
+        <p class="say" id="say3" role="status"></p>
+        <div class="cards" id="leads"></div>
+        <p class="sub" style="margin-top:12px">Leads stay until you delete them. Only you can see them.</p>
+      </div>
+
+      <div role="tabpanel" id="p-chats" aria-labelledby="t-chats" hidden>
+        <div class="stats" id="stats"></div>
+        <div class="pane chart" style="margin-top:8px">
+          <h2>Last 30 days</h2>
+          <div id="chart"></div>
+        </div>
+        <div class="split">
+          <div>
+            <div class="pane">
+              <h2>Questions it was not sure of</h2>
+              <p class="sub">What visitors asked that the facts do not answer. Add the answer to the facts and it knows next time.</p>
+              <ul class="unsure" id="unsure"></ul>
+            </div>
+            <div class="tools">
+              <h2 class="grow">Chats</h2>
+              <button type="button" class="danger" id="delchats">Delete all chats</button>
+            </div>
+            <p class="sub" id="kept"></p>
+            <div class="chats" id="chats"></div>
+          </div>
+          <div class="pane" id="script-pane">
+            <h2 id="script-title">Pick a chat to read it</h2>
+            <p class="sub" id="script-sub"></p>
+            <div class="script" id="script"></div>
+            <div class="bar" id="script-bar" hidden>
+              <button type="button" class="danger" id="delchat">Delete this chat</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
-  <script src="/tasks/static/sitebot.js?v=1"></script>
+  <script src="/tasks/static/sitebot.js?v=2"></script>
   <script>
     (function () {
       "use strict";
       var API = "/api/tasks/sitebots";
       var BASE = location.origin;
       var $ = function (id) { return document.getElementById(id); };
-      var now = null, bubble = null;
+      var now = null, bubble = null, tab = "setup", leadFilter = "new", chatOpen = null;
+      var SVG = "http://www.w3.org/2000/svg";
+      function node(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
+      }
+      function when(iso) {
+        var d = new Date(iso);
+        if (isNaN(d)) return "";
+        return d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      }
+      function authHeaders() {
+        var h = {};
+        try { var t = localStorage.getItem("token"); if (t) h.Authorization = "Bearer " + t; } catch (e) { /* cookie */ }
+        return h;
+      }
 
       function call(method, path, body) {
         var h = { Accept: "application/json" };
@@ -156,6 +280,7 @@
             var st = document.createElement("span"); st.className = "state" + (b.enabled ? " on" : "");
             st.textContent = b.enabled ? "On your site" : "Preview only";
             row.appendChild(dot); row.appendChild(txt); row.appendChild(st);
+            if (b.new_leads) row.appendChild(node("span", "badge", b.new_leads + (b.new_leads === 1 ? " new lead" : " new leads")));
             row.addEventListener("click", function () { show(b); });
             box.appendChild(row);
           });
@@ -188,10 +313,15 @@
         var stage = $("stage");
         if (bubble) bubble.host.remove();
         try { sessionStorage.removeItem("iositebot:preview"); } catch (e) { /* fine */ }
+        try { sessionStorage.removeItem("iositebot:preview:lead"); } catch (e) { /* fine */ }
         bubble = window.IOSiteBot.mount({ into: stage, inline: true, name: b.name, greeting: b.greeting,
-          colour: b.colour, startOpen: true,
+          colour: b.colour, startOpen: true, leads: b.collect_leads,
+          notice: b.keep_chats ? "This chat is shared with " + b.name + "." : "",
           ask: function (messages) {
-            return call("POST", "/" + b.id + "/ask", { messages: messages }).then(function (d) { return d.answer || ""; });
+            return call("POST", "/" + b.id + "/ask", { messages: messages });
+          },
+          lead: function (data) {
+            return call("POST", "/" + b.id + "/lead/try", data);
           } });
       }
 
@@ -203,11 +333,260 @@
         $("facts").value = b.facts; $("greeting").value = b.greeting; $("name").value = b.name;
         $("colour").value = b.colour; $("domains").value = (b.domains || []).join(", ");
         $("cap").value = b.daily_cap;
+        $("leadsOn").checked = !!b.collect_leads; $("keepOn").checked = !!b.keep_chats;
         $("on").hidden = b.enabled;
+        counted(b.new_leads || 0);
         tell("say2", "");
         showLive(b);
         preview(b);
+        if (tab !== "setup") pick(tab);
       }
+
+      function counted(n) {
+        var c = $("newcount");
+        c.hidden = !n; c.textContent = n ? String(n) : "";
+      }
+
+      // --- tabs
+      var TABS = ["setup", "leads", "chats"];
+      function pick(name) {
+        tab = name;
+        TABS.forEach(function (t) {
+          var on = t === name;
+          $("t-" + t).setAttribute("aria-selected", on ? "true" : "false");
+          $("t-" + t).tabIndex = on ? 0 : -1;
+          $("p-" + t).hidden = !on;
+        });
+        if (name === "leads") loadLeads();
+        if (name === "chats") loadChats();
+      }
+      TABS.forEach(function (t, i) {
+        $("t-" + t).addEventListener("click", function () { pick(t); });
+        $("t-" + t).addEventListener("keydown", function (e) {
+          var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (!d) return;
+          var next = TABS[(i + d + TABS.length) % TABS.length];
+          pick(next); $("t-" + next).focus();
+        });
+      });
+
+      // --- leads
+      function loadLeads() {
+        if (!now) return;
+        var id = now.id;
+        call("GET", "/" + id + "/leads" + (leadFilter === "new" ? "?new=1" : "")).then(function (d) {
+          if (!now || now.id !== id) return;
+          drawLeads(d.leads || []);
+        }, function (e) { tell("say3", e.message, true); });
+      }
+      function drawLeads(rows) {
+        var box = $("leads"); box.textContent = "";
+        if (leadFilter === "new") counted(rows.length);
+        if (!rows.length) {
+          var empty = node("div", "empty", leadFilter === "new"
+            ? "No new leads. When a visitor leaves their details in the chat, they show up here."
+            : "No leads yet. When a visitor leaves their details in the chat, they show up here.");
+          if (!now.collect_leads) empty.textContent = "The form is off, so visitors cannot leave their details. Turn it on in Setup.";
+          box.appendChild(empty);
+          return;
+        }
+        rows.forEach(function (l) {
+          var c = node("article", "card" + (l.status === "done" ? " done" : ""));
+          var top = node("div", "top");
+          top.appendChild(node("span", "who", l.name));
+          top.appendChild(node("span", "sub", when(l.created_at)));
+          if (l.status === "done") top.appendChild(node("span", "tag", "Contacted"));
+          c.appendChild(top);
+          var reach = node("div", "reach");
+          if (l.email) { var a = node("a", "", l.email); a.href = "mailto:" + l.email; reach.appendChild(a); }
+          if (l.phone) { var t = node("a", "", l.phone); t.href = "tel:" + l.phone.replace(/[^0-9+]/g, ""); reach.appendChild(t); }
+          c.appendChild(reach);
+          if (l.message) c.appendChild(node("p", "msg", l.message));
+          if (l.page) c.appendChild(node("p", "meta", "From " + l.page));
+          var bar = node("div", "bar");
+          if (l.chat_id) {
+            var v = node("button", "", "Read the chat"); v.type = "button";
+            v.addEventListener("click", function () { pick("chats"); openChat(l.chat_id); });
+            bar.appendChild(v);
+          }
+          var m = node("button", "", l.status === "done" ? "Mark as new" : "Mark as contacted"); m.type = "button";
+          m.addEventListener("click", function () {
+            call("PATCH", "/" + now.id + "/leads/" + l.id, { status: l.status === "done" ? "new" : "done" })
+              .then(loadLeads, function (e) { tell("say3", e.message, true); });
+          });
+          bar.appendChild(m);
+          var del = node("button", "danger", "Delete"); del.type = "button";
+          del.addEventListener("click", function () {
+            if (!confirm("Delete the lead from " + l.name + "? This cannot be undone.")) return;
+            call("DELETE", "/" + now.id + "/leads/" + l.id).then(loadLeads, function (e) { tell("say3", e.message, true); });
+          });
+          bar.appendChild(del);
+          c.appendChild(bar);
+          box.appendChild(c);
+        });
+      }
+      function filter(name) {
+        leadFilter = name;
+        $("f-new").setAttribute("aria-pressed", name === "new" ? "true" : "false");
+        $("f-all").setAttribute("aria-pressed", name === "all" ? "true" : "false");
+        loadLeads();
+      }
+      $("f-new").addEventListener("click", function () { filter("new"); });
+      $("f-all").addEventListener("click", function () { filter("all"); });
+      $("csv").addEventListener("click", function () {
+        var b = $("csv"); b.disabled = true;
+        fetch(API + "/" + now.id + "/leads.csv", { headers: authHeaders(), credentials: "same-origin" })
+          .then(function (r) {
+            if (!r.ok) throw new Error("The download did not work (" + r.status + ").");
+            var name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+            return r.blob().then(function (blob) {
+              var a = document.createElement("a");
+              a.href = URL.createObjectURL(blob);
+              a.download = name ? name[1] : "leads.csv";
+              document.body.appendChild(a); a.click(); a.remove();
+              setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+            });
+          }).then(function () { tell("say3", ""); }, function (e) { tell("say3", e.message, true); })
+          .then(function () { b.disabled = false; });
+      });
+
+      // --- chats and activity
+      function loadChats() {
+        if (!now) return;
+        var id = now.id;
+        call("GET", "/" + id + "/activity").then(function (d) {
+          if (now && now.id === id) drawActivity(d);
+        }, function () { /* the list still shows */ });
+        call("GET", "/" + id + "/chats").then(function (d) {
+          if (!now || now.id !== id) return;
+          drawChats(d.chats || [], d.kept_days);
+        }, function (e) { $("kept").textContent = e.message; });
+      }
+      function drawActivity(d) {
+        var days = d.days || [];
+        var sum = function (k) { return days.reduce(function (n, x) { return n + (x[k] || 0); }, 0); };
+        var stats = $("stats"); stats.textContent = "";
+        [["answers", "Answers"], ["chats", "Chats"], ["leads", "Leads"], ["unsure", "Not sure"]].forEach(function (k) {
+          var s = node("div", "stat");
+          s.appendChild(node("b", "", String(sum(k[0]))));
+          s.appendChild(node("span", "", k[1] + ", last 30 days"));
+          stats.appendChild(s);
+        });
+        var box = $("chart"); box.textContent = "";
+        var top = Math.max(1, Math.max.apply(null, days.map(function (x) { return x.answers || 0; })));
+        var W = 600, H = 100, gap = 3, bw = days.length ? (W - gap * (days.length - 1)) / days.length : W;
+        var svg = document.createElementNS(SVG, "svg");
+        svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", "Answers per day for the last 30 days: " + sum("answers") + " in all, " + sum("leads") + " leads.");
+        days.forEach(function (x, i) {
+          var h = Math.round((x.answers / top) * (H - 4));
+          var r = document.createElementNS(SVG, "rect");
+          r.setAttribute("x", String(i * (bw + gap))); r.setAttribute("width", String(bw));
+          r.setAttribute("y", String(H - Math.max(h, 1))); r.setAttribute("height", String(Math.max(h, 1)));
+          r.setAttribute("rx", "2");
+          r.setAttribute("fill", x.answers ? "var(--focus)" : "var(--border)");
+          var tip = document.createElementNS(SVG, "title");
+          tip.textContent = x.day + ": " + x.answers + " answers, " + x.leads + " leads";
+          r.appendChild(tip);
+          svg.appendChild(r);
+          if (x.leads) {
+            var c = document.createElementNS(SVG, "circle");
+            c.setAttribute("cx", String(i * (bw + gap) + bw / 2)); c.setAttribute("cy", "6"); c.setAttribute("r", "4");
+            c.setAttribute("fill", "var(--ok)");
+            svg.appendChild(c);
+          }
+        });
+        box.appendChild(svg);
+        var legend = node("div", "legend");
+        var a = node("span"); var ka = node("span", "key"); ka.style.background = "var(--focus)"; a.appendChild(ka); a.appendChild(document.createTextNode("Answers"));
+        var l = node("span"); var kl = node("span", "key"); kl.style.background = "var(--ok)"; kl.style.borderRadius = "50%"; l.appendChild(kl); l.appendChild(document.createTextNode("A day with a lead"));
+        legend.appendChild(a); legend.appendChild(l);
+        box.appendChild(legend);
+
+        var list = $("unsure"); list.textContent = "";
+        if (!(d.unsure || []).length) {
+          list.appendChild(node("li", "sub", now.keep_chats ? "Nothing yet. That is good news." : "Chats are not kept, so there is nothing to show."));
+        }
+        (d.unsure || []).forEach(function (u) {
+          var li = node("li");
+          li.appendChild(node("span", "", u.question));
+          var b = node("button", "", "Answer it"); b.type = "button";
+          b.addEventListener("click", function () { addToFacts(u.question); });
+          li.appendChild(b);
+          list.appendChild(li);
+        });
+      }
+      function addToFacts(q) {
+        pick("setup");
+        var f = $("facts");
+        f.value = f.value.replace(/\s*$/, "") + "\n\nQ: " + q + "\nA: ";
+        f.focus();
+        f.setSelectionRange(f.value.length, f.value.length);
+        f.scrollTop = f.scrollHeight;
+        tell("say2", "Write the answer after A:, then press Save.");
+      }
+      function drawChats(rows, days) {
+        $("kept").textContent = now.keep_chats
+          ? "Chats are kept " + (days || 30) + " days, then deleted."
+          : "Keeping chats is off, so new chats are not kept. Turn it on in Setup.";
+        $("delchats").hidden = !rows.length;
+        var box = $("chats"); box.textContent = "";
+        if (!rows.length) {
+          box.appendChild(node("div", "empty", "No chats yet. When visitors ask something on your site, their chats show up here."));
+          return;
+        }
+        rows.forEach(function (c) {
+          var b = node("button", "chat"); b.type = "button";
+          b.setAttribute("aria-current", chatOpen === c.id ? "true" : "false");
+          b.dataset.id = c.id;
+          b.appendChild(node("span", "q", c.first || "(no question)"));
+          if (c.has_lead) b.appendChild(node("span", "tag lead", "Lead"));
+          if (c.unsure) b.appendChild(node("span", "tag", c.unsure + " not sure"));
+          b.appendChild(node("span", "when", when(c.updated_at)));
+          b.addEventListener("click", function () { openChat(c.id); });
+          box.appendChild(b);
+        });
+      }
+      function openChat(cid) {
+        chatOpen = cid;
+        Array.prototype.forEach.call(document.querySelectorAll(".chat"), function (b) {
+          b.setAttribute("aria-current", b.dataset.id === cid ? "true" : "false");
+        });
+        var id = now.id;
+        call("GET", "/" + id + "/chats/" + cid).then(function (c) {
+          if (!now || now.id !== id) return;
+          $("script-title").textContent = "Chat from " + when(c.started_at);
+          $("script-sub").textContent = c.turns + (c.turns === 1 ? " question" : " questions") + (c.page ? " · " + c.page : "");
+          var box = $("script"); box.textContent = "";
+          (c.messages || []).forEach(function (m) {
+            var t = node("div", "turn " + (m.role === "user" ? "user" : "assistant"), m.content);
+            if (m.unsure) t.appendChild(node("small", "", "It was not sure of this one."));
+            box.appendChild(t);
+          });
+          $("script-bar").hidden = false;
+        }, function (e) {
+          $("script-title").textContent = "That chat is gone";
+          $("script-sub").textContent = e.message;
+          $("script").textContent = ""; $("script-bar").hidden = true;
+        });
+      }
+      function clearScript() {
+        chatOpen = null;
+        $("script-title").textContent = "Pick a chat to read it";
+        $("script-sub").textContent = ""; $("script").textContent = ""; $("script-bar").hidden = true;
+      }
+      $("delchat").addEventListener("click", function () {
+        if (!chatOpen || !confirm("Delete this chat? This cannot be undone.")) return;
+        call("DELETE", "/" + now.id + "/chats/" + chatOpen).then(function () { clearScript(); loadChats(); },
+          function (e) { $("script-sub").textContent = e.message; });
+      });
+      $("delchats").addEventListener("click", function () {
+        if (!confirm("Delete every chat of " + now.name + "? Leads stay. This cannot be undone.")) return;
+        call("DELETE", "/" + now.id + "/chats").then(function () { clearScript(); loadChats(); },
+          function (e) { $("kept").textContent = e.message; });
+      });
 
       function patch(changes, done) {
         return call("PATCH", "/" + now.id, changes).then(function (b) { show(b); tell("say2", done); },
@@ -225,11 +604,12 @@
           tell("say2", "Read " + (b.pages_read || 1) + " page(s). Check the facts, then try it in the preview.");
         }, function (e) { $("go").disabled = false; tell("say", e.message, true); });
       });
-      $("back").addEventListener("click", list);
+      $("back").addEventListener("click", function () { now = null; tab = "setup"; clearScript(); pick("setup"); list(); });
       $("save").addEventListener("click", function () {
         patch({ facts: $("facts").value, greeting: $("greeting").value, name: $("name").value,
                 colour: $("colour").value, domains: $("domains").value.split(","),
-                daily_cap: $("cap").value }, "Saved. The preview uses the new facts.");
+                daily_cap: $("cap").value, collect_leads: $("leadsOn").checked,
+                keep_chats: $("keepOn").checked }, "Saved. The preview uses the new facts.");
       });
       $("reread").addEventListener("click", function () {
         var b = $("reread"); b.disabled = true;
@@ -241,7 +621,7 @@
         }, function (e) { b.disabled = false; tell("say2", e.message, true); });
       });
       $("del").addEventListener("click", function () {
-        if (!confirm("Delete " + now.name + "? The chat disappears from your site at once.")) return;
+        if (!confirm("Delete " + now.name + "? The chat disappears from your site at once, and its chats and leads are deleted with it.")) return;
         call("DELETE", "/" + now.id).then(list, function (e) { tell("say2", e.message, true); });
       });
       $("on").addEventListener("click", function () {
