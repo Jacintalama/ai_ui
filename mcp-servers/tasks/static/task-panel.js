@@ -415,15 +415,18 @@
       },
       {
         attr: "data-aiui-site-chatbots",
-        // Every signed-in user: the chatbots API is owner-scoped. Before this
-        // (2026-12-16) the page was reached only from an agent's card in the
-        // office.
+        // Every signed-in user: the chatbots API is owner-scoped.
         allUsers: true,
         label: "Website Chatbots",
         title: "Website Chatbots: a chatbot for your own website, from its pages",
         href: "/tasks/static/site-chatbots.html",
         urlPath: "/website-chatbots",
         embed: true,
+        // NOT a sidebar row (owner, 2026-12-16: "that is features for
+        // agents"). A website chatbot belongs to an agent, so it is reached
+        // from the agent's card on AI Agents and in the Agent Office; the
+        // address still opens it, like Cron Outputs.
+        inSidebar: false,
         // a browser window with a speech bubble in it
         setIcon: (svg) => {
           svg.setAttribute("viewBox", "0 0 24 24");

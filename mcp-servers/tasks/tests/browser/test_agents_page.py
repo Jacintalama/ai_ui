@@ -181,6 +181,7 @@ def page(browser, tmp_path):
     pg.set_default_timeout(5000)
 
     sent = []
+    sitebots = []
 
     def route(r):
         url = r.request.url
@@ -206,6 +207,17 @@ def page(browser, tmp_path):
         elif (url.rstrip("/").endswith("/api/tasks/agents/memory")
                 and r.request.method == "GET"):
             body = {"counts": {}}
+        # Each agent's website (2026-12-16) is read on every render too, so
+        # its GETs are infrastructure like the memory counts. Making one is
+        # something the user did, and is recorded.
+        elif "/api/tasks/sitebots" in url and r.request.method == "GET":
+            body = ({"actions": ACTIONS} if url.endswith("/actions")
+                    else {"bots": list(sitebots)})
+        elif url.endswith("/api/tasks/sitebots") and r.request.method == "POST":
+            made = json.loads(r.request.post_data)
+            sent.append({"url": url, "method": "POST", "body": r.request.post_data})
+            sitebots.append(dict(SITEBOT, agent_id=made["agent_id"]))
+            body = sitebots[-1]
         elif "/agents/seed" in url:
             body = {"seeded": False, "created": 0}
         elif "/agents/skills" in url:
@@ -231,6 +243,7 @@ def page(browser, tmp_path):
     pg.goto("http://127.0.0.1:%d/agents.html" % srv.server_address[1])
     pg.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
     pg.sent = sent
+    pg.sitebots = sitebots
     yield pg
     pg.close()
     srv.shutdown()
@@ -2299,3 +2312,55 @@ def test_bare_on_its_own_is_the_ordinary_page(page):
     page.goto(page.url.split("?")[0] + "?bare=1")
     page.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
     assert not page.evaluate("() => document.documentElement.classList.contains('aiui-bare')")
+
+
+# --- each agent's website, on its card (2026-12-16) ----------------------------
+# Owner: "i want it inside the agents ... that is features for agents".
+
+SITEBOT = {"id": "6f1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "name": "<b>Rosa</b>'s Bakery",
+           "site_url": "https://rosasbakery.com", "agent_id": "agent-mine-a1b2",
+           "enabled": True, "public_key": "sb_pub", "hook_key": "sbh_secret"}
+ACTIONS = [{"id": "7a1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "kind": "list",
+            "name": "Our services", "enabled": True}]
+
+
+def _with_site(page):
+    page.sitebots.append(dict(SITEBOT))
+    page.reload()
+    page.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
+
+
+def test_an_agent_with_no_website_can_be_put_on_one_from_its_card(page):
+    card = page.locator('#my-agents [data-agent-id="agent-mine-a1b2"]')
+    slot = card.locator(".card-site")
+    slot.get_by_text("Website: none").wait_for()
+    slot.get_by_role("button", name="Put on my website").click()
+    slot.get_by_role("button", name="Put it on").click()               # empty: nothing sent
+    assert [x for x in page.sent if "sitebots" in x["url"]] == []
+    slot.locator(".site-in").fill("rosasbakery.com")
+    slot.get_by_role("button", name="Put it on").click()
+    card.get_by_role("button", name="Set up actions").wait_for()
+    made = [x for x in page.sent if x["url"].endswith("/api/tasks/sitebots")]
+    assert json.loads(made[0]["body"]) == {"url": "rosasbakery.com", "agent_id": "agent-mine-a1b2"}
+
+
+def test_an_agents_website_and_actions_show_as_text(page):
+    _with_site(page)
+    slot = page.locator('#my-agents [data-agent-id="agent-mine-a1b2"] .card-site')
+    slot.get_by_text("actions: Our services (shows a list)").wait_for()
+    assert "<b>Rosa</b>'s Bakery" in slot.inner_text()
+    assert slot.locator("b b").count() == 0
+    # Only the agent the website names: another of yours is not on it.
+    other = page.locator('#my-agents [data-agent-id="agent-mine-second-c5d6"] .card-site')
+    assert "Website: none" in other.inner_text()
+
+
+def test_set_up_actions_opens_the_chatbot_on_its_actions_over_the_page(page):
+    _with_site(page)
+    card = page.locator('#my-agents [data-agent-id="agent-mine-a1b2"]')
+    card.get_by_role("button", name="Set up actions").click()
+    frame = page.locator("#site-overlay iframe")
+    assert frame.get_attribute("src") == (
+        "/tasks/static/site-chatbots.html?bot=" + SITEBOT["id"] + "&tab=actions")
+    page.locator("#site-overlay").get_by_role("button", name="Close").click()
+    assert page.locator("#site-overlay").count() == 0
