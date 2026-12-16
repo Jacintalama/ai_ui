@@ -23,6 +23,7 @@
 <main>
   <a href="/tasks/agents">‹ AI Agents</a>
   <h1 id="heading">Agent knowledge</h1>
+  <p>Add documents and facts this agent can cite in future conversations.</p>
   <div class="actions">
     <button id="add-note" disabled>Add note</button>
     <button id="add-file" disabled>Upload document</button>
@@ -35,6 +36,7 @@
     <h2 id="editor-title">Edit source</h2>
     <fieldset id="fields">
       <p id="scope" hidden></p>
+      <p id="question" hidden></p>
       <label>Title<input id="title" required></label>
       <label id="file-label">Document<input id="file" type="file" accept=".txt,.md,.pdf,.docx"></label>
       <label id="text-label">Source text<textarea id="content"></textarea></label>
@@ -107,6 +109,8 @@
     $("content").required = type !== "file";
     $("scope").hidden = type !== "correction";
     $("scope").textContent = item?.scope ? "Applies to " + item.scope : "";
+    $("question").hidden = !item?.question;
+    $("question").textContent = item?.question ? "Original question: " + item.question : "";
     $("remove").hidden = !item;
     dialog.showModal();
   }

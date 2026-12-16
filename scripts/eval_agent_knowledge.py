@@ -22,6 +22,7 @@ def passage(source_id, title, text, kind="note"):
 HANDBOOK = passage("policy-1", "Travel policy", "The mileage allowance is 37 credits per mile.")
 CORRECTION = passage("revision-1", "Mileage correction", "The mileage allowance is now 52 credits per mile.",
                      "correction")
+CORRECTION.update(scope="Mileage allowance", question="What rate do we pay per mile?")
 
 
 def run():

@@ -1692,6 +1692,31 @@ def test_owner_can_open_knowledge_for_the_selected_agent(page):
     assert parse_qs(target.query)["agent"] == [MINE]
 
 
+def test_knowledge_editor_preserves_unsaved_note_on_version_conflict(page):
+    source = {"id": "note-1", "kind": "note", "title": "Hours", "text": "Monday", "version": 1}
+    url = "**/api/tasks/agents/" + MINE + "/knowledge"
+    page.route("**/tasks/static/agent-knowledge.html*",
+               lambda r: r.fulfill(path=str(STATIC / "agent-knowledge.html"), content_type="text/html"))
+    page.route(url, lambda r: r.fulfill(json={"sources": [source]}))
+    attempts = []
+
+    def detail(route):
+        if route.request.method == "PUT":
+            attempts.append(route.request.post_data_json)
+            route.fulfill(status=409, json={"detail": "version conflict"})
+        else:
+            route.fulfill(json={"source": source})
+
+    page.route(url + "/note-1", detail)
+    page.locator('#my-agents [data-agent-id="' + MINE + '"]').get_by_role("link", name="Knowledge").click()
+    page.get_by_role("button", name="Hours").click()
+    page.get_by_label("Source text").fill("Tuesday")
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.get_by_text("This source changed.", exact=False).wait_for()
+    assert page.get_by_label("Source text").input_value() == "Tuesday"
+    assert attempts == [{"title": "Hours", "text": "Tuesday", "version": 1}]
+
+
 def _memory_counts(page, counts):
     """Re-answer the counts poll, then make the page ask again."""
     page.route("**/api/tasks/agents/memory",
