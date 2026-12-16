@@ -8,7 +8,8 @@ The owner, signed in:
     PATCH  /api/tasks/sitebots/{id}          facts (+ pages), name, greeting, colour,
                                              domains, daily_cap, enabled, agent_id
     POST   /api/tasks/sitebots/{id}/reread   fresh facts from the site, not saved
-    POST   /api/tasks/sitebots/{id}/ask      the preview, on or off
+    POST   /api/tasks/sitebots/{id}/ask      the preview, on or off, with its own
+                                             daily limit apart from the visitors'
     POST   /api/tasks/sitebots/{id}/lead/try the preview's form: checked, never kept
     DELETE /api/tasks/sitebots/{id}
     GET    /api/tasks/sitebots/{id}/chats             kept visitor chats, newest first
@@ -28,6 +29,9 @@ A visitor, from the owner's site (public; the key only names the chatbot):
 
 Another server (public; the hook key IS the secret):
     POST    /api/tasks/sitebot/hook/{hook_key}  {message} or {messages}
+
+A visitor has VISITOR_HOURLY answers an hour on each chatbot, counted by
+their address (site_chatbot.visitor_address), on top of the daily cap.
 
 Answered only when the chatbot is on, and in a browser only when the page's
 Origin is one of its domains. Off, unknown and a wrong site all read the
@@ -135,7 +139,7 @@ async def preview(bid: str, body: AskBody, user: CurrentUser = Depends(current_u
     if not bot:
         raise HTTPException(status_code=404, detail="That chatbot was not found.")
     bot["user_email"] = user.email
-    return await bots.reply(bot, body.messages)
+    return await bots.reply(bot, body.messages, preview=True)
 
 
 @router.post("/sitebots/{bid}/lead/try")
@@ -295,7 +299,10 @@ async def ask(key: str, body: AskBody, request: Request):
     if not bot:
         return JSONResponse(_GONE, status_code=404)
     page = site_leads.clean_page(body.page, bot["domains"])
-    got = await bots.reply(bot, body.messages, site_leads.visitor_key(body.chat), page)
+    who = bots.address_key(bot["id"], bots.visitor_address(
+        request.headers, request.client.host if request.client else ""))
+    got = await bots.reply(bot, body.messages, site_leads.visitor_key(body.chat), page,
+                           visitor=who)
     return JSONResponse(got, headers=_cors(origin))
 
 

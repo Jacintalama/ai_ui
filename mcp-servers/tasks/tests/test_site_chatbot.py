@@ -102,6 +102,137 @@ async def test_past_the_daily_cap_it_rests_and_spends_nothing(monkeypatch):
     assert out == bots.RESTING and not called
 
 
+async def test_the_owners_preview_never_spends_a_visitors_answer(monkeypatch):
+    spent = []
+    monkeypatch.setattr(bots, "_spend_one", lambda i: spent.append("visitor") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_preview", lambda i: spent.append("preview") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_token_for", lambda e: asyncio.sleep(0, "tok"))
+    monkeypatch.setattr(bots, "_complete", lambda *a: asyncio.sleep(0, "We open at 7am."))
+    assert await bots.answer(BOT, [{"role": "user", "content": "hi"}], preview=True) == "We open at 7am."
+    assert await bots.answer(BOT, [{"role": "user", "content": "hi"}]) == "We open at 7am."
+    assert spent == ["preview", "visitor"]
+
+
+async def test_past_the_preview_limit_the_owner_is_told_so_not_sent_to_the_contact_details(monkeypatch):
+    called = []
+    monkeypatch.setattr(bots, "_spend_one", lambda i: asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_preview", lambda i: asyncio.sleep(0, False))
+    monkeypatch.setattr(bots, "_complete", lambda *a: called.append(a))
+    out = await bots.answer(BOT, [{"role": "user", "content": "hi"}], preview=True)
+    assert out == bots.PREVIEW_RESTING and not called
+    assert "contact details" not in out and str(bots.PREVIEW_CAP) in out
+    assert "Visitors on your site are not affected" in out
+
+
+def test_the_preview_limit_is_its_own_count_in_one_statement():
+    import inspect
+    src = inspect.getsource(bots._spend_preview)
+    assert "preview_answers < :cap" in src and "RETURNING preview_answers" in src
+    assert "< daily_cap" not in src and "SET answers" not in src
+    assert 0 < bots.PREVIEW_CAP < bots.DAILY_CAP
+
+
+def test_the_preview_route_asks_as_a_preview(monkeypatch):
+    seen = {}
+
+    async def fake_reply(bot, messages, visitor_key=None, page="", *, preview=False, visitor=""):
+        seen["preview"] = preview
+        return {"answer": "ok", "offer_contact": False}
+    monkeypatch.setattr(bots, "get", lambda e, b: asyncio.sleep(0, dict(BOT)))
+    monkeypatch.setattr(bots, "reply", fake_reply)
+    app = FastAPI()
+    app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
+    r = TestClient(app).post(f"/api/tasks/sitebots/{BOT['id']}/ask",
+                             headers={"X-User-Email": "owner@example.com"},
+                             json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200 and r.json()["answer"] == "ok" and seen == {"preview": True}
+
+
+# ---------------------------------------------------------------- one visitor's limit
+
+@pytest.mark.parametrize("headers, peer, want", [
+    ({"cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "198.51.100.1"}, "172.18.0.5", "203.0.113.7"),
+    ({"x-forwarded-for": "198.51.100.1, 172.18.0.2"}, "172.18.0.5", "198.51.100.1"),
+    ({"cf-connecting-ip": "not an address", "x-forwarded-for": "198.51.100.1"}, "172.18.0.5", "198.51.100.1"),
+    ({"cf-connecting-ip": " 2001:db8::1 "}, None, "2001:db8::1"),
+    ({}, "172.18.0.5", "172.18.0.5"),
+    ({"x-forwarded-for": "<script>"}, None, ""),
+])
+def test_a_visitor_is_known_by_cloudflares_address_then_the_first_forwarded_hop(headers, peer, want):
+    assert bots.visitor_address(headers, peer) == want
+
+
+def test_what_is_kept_is_a_hash_per_chatbot_never_the_address():
+    a = bots.address_key(BOT["id"], "203.0.113.7")
+    assert a and "203.0.113.7" not in a and len(a) == 32
+    assert a == bots.address_key(BOT["id"], "203.0.113.7")
+    assert a != bots.address_key("another-bot", "203.0.113.7")
+    assert a != bots.address_key(BOT["id"], "203.0.113.8")
+    assert bots.address_key(BOT["id"], "") == ""
+
+
+async def test_past_their_hourly_limit_a_visitor_is_told_and_spends_nothing_of_the_day(monkeypatch):
+    spent, called = [], []
+    monkeypatch.setattr(bots, "_spend_visitor", lambda i, v: spent.append(("visitor", v)) or asyncio.sleep(0, False))
+    monkeypatch.setattr(bots, "_spend_one", lambda i: spent.append("day") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_complete", lambda *a: called.append(a))
+    out = await bots.answer(BOT, [{"role": "user", "content": "hi"}], visitor="abc")
+    assert out == bots.VISITOR_RESTING and spent == [("visitor", "abc")] and not called
+    assert "try again in a little while" in out and "contact details" in out
+
+
+async def test_a_visitor_within_their_limit_spends_one_of_theirs_then_one_of_the_day(monkeypatch):
+    spent = []
+    monkeypatch.setattr(bots, "_spend_visitor", lambda i, v: spent.append("visitor") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_one", lambda i: spent.append("day") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_spend_preview", lambda i: spent.append("preview") or asyncio.sleep(0, True))
+    monkeypatch.setattr(bots, "_token_for", lambda e: asyncio.sleep(0, "tok"))
+    monkeypatch.setattr(bots, "_complete", lambda *a: asyncio.sleep(0, "We open at 7am."))
+    assert await bots.answer(BOT, [{"role": "user", "content": "hi"}], visitor="abc") == "We open at 7am."
+    assert spent == ["visitor", "day"]
+    spent.clear()
+    await bots.answer(BOT, [{"role": "user", "content": "hi"}])                 # the webhook
+    await bots.answer(BOT, [{"role": "user", "content": "hi"}], preview=True)   # the owner
+    assert spent == ["day", "preview"]
+
+
+def test_the_visitor_count_is_one_statement_per_hour():
+    import inspect
+    src = inspect.getsource(bots._spend_visitor)
+    assert "ON CONFLICT (bot_id, visitor, hour)" in src and "v.answers < :cap" in src
+    assert "date_trunc('hour', now())" in src
+    assert 0 < bots.VISITOR_HOURLY < bots.DAILY_CAP
+
+
+def test_the_route_counts_each_visitor_by_their_own_address(monkeypatch):
+    seen = []
+
+    async def fake_reply(bot, messages, visitor_key=None, page="", *, preview=False, visitor=""):
+        seen.append(visitor)
+        return {"answer": "ok", "offer_contact": False}
+
+    async def fake_answer(bot, messages, *, preview=False, visitor=""):
+        return (await fake_reply(bot, messages, preview=preview, visitor=visitor))["answer"]
+    monkeypatch.setattr(bots, "by_public_key", lambda k: asyncio.sleep(0, dict(BOT)))
+    monkeypatch.setattr(bots, "by_hook_key", lambda k: asyncio.sleep(0, dict(BOT)))
+    monkeypatch.setattr(bots, "reply", fake_reply)
+    monkeypatch.setattr(bots, "answer", fake_answer)
+    app = FastAPI()
+    app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
+    c = TestClient(app)
+    for ip in ("203.0.113.7", "203.0.113.7", "198.51.100.9"):
+        r = c.post("/api/tasks/sitebot/sb_abc/ask", json={"messages": [{"role": "user", "content": "hi"}]},
+                   headers={"Origin": "https://rosasbakery.com", "CF-Connecting-IP": ip})
+        assert r.status_code == 200
+    assert seen[0] == seen[1] == bots.address_key(BOT["id"], "203.0.113.7")
+    assert seen[2] == bots.address_key(BOT["id"], "198.51.100.9") != seen[0]
+    # The webhook is the owner's own server: no visitor limit.
+    seen.clear()
+    monkeypatch.setattr(bots, "by_hook_key", lambda k: asyncio.sleep(0, dict(BOT)))
+    c.post("/api/tasks/sitebot/hook/sbh_secret", json={"message": "hi"}, headers={"CF-Connecting-IP": "203.0.113.7"})
+    assert seen == [""]
+
+
 def test_the_cap_is_one_statement_so_two_visitors_cannot_take_the_last_one():
     import inspect
     src = inspect.getsource(bots._spend_one)
@@ -183,8 +314,8 @@ def client(monkeypatch):
     monkeypatch.setattr(bots, "by_public_key", lambda k: asyncio.sleep(0, rows.get(k)))
     monkeypatch.setattr(bots, "by_hook_key",
                         lambda k: asyncio.sleep(0, dict(BOT) if k == "sbh_secret" else None))
-    monkeypatch.setattr(bots, "answer", lambda bot, m: asyncio.sleep(0, "We open at 7am."))
-    monkeypatch.setattr(bots, "reply", lambda bot, m, *a: asyncio.sleep(
+    monkeypatch.setattr(bots, "answer", lambda bot, m, **kw: asyncio.sleep(0, "We open at 7am."))
+    monkeypatch.setattr(bots, "reply", lambda bot, m, *a, **kw: asyncio.sleep(
         0, {"answer": "We open at 7am.", "offer_contact": False}))
     app = FastAPI()
     app.include_router(routes_site_chatbot.router, prefix="/api/tasks")
