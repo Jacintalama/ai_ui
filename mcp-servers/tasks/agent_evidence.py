@@ -111,8 +111,12 @@ An empty list, failure, refusal, missing record or unrelated result cannot estab
 If a kind=correction record answers this question within its scope, it supersedes the older
 claim in that scope. Quote the corrected value alone. Never present the superseded value
 as an alternative or ask which one applies. Use both when corrections have unrelated scopes.
-For conflicting current sources without a superseding correction,
-quote both and request clarification. Answer supported parts even if another part is outstanding.
+For conflicting current sources without a superseding correction, the conflict part MUST follow
+two quote parts from DIFFERENT records. A conflict-only response says nothing to the owner.
+For example, suppose S2 says "Doors close at 5 pm." and S4 says "Doors close at 6 pm."
+with neither superseding the other. The complete answer is:
+{"parts":[{"kind":"quote","ref":"S2","quote":"Doors close at 5 pm."},{"kind":"quote","ref":"S4","quote":"Doors close at 6 pm."},{"kind":"conflict"}]}
+Use the actual refs and their own exact quotes. Answer supported parts even if another part is outstanding.
 Return a JSON object with a "parts" array, even if it contains just one part.
 For example: {"parts":[{"kind":"quote","ref":"S1","quote":"Use the blue badge."},{"kind":"missing","topic":"the deadline"}]}.
 Allowed part shapes:
