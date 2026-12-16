@@ -352,3 +352,42 @@ def test_conflict_needs_two_distinct_validated_references(second):
         {"kind":"quote", "ref":"S1","quote":"Mileage is 45 cents per mile."},
         second, {"kind":"conflict"}]}))
     assert "45 cents" in answer and "sources disagree" not in answer
+
+
+def test_scoped_correction_replaces_only_the_same_claim_in_older_passage():
+    old_rate = "The mileage allowance is 37 credits per mile."
+    new_rate = "The mileage allowance is now 52 credits per mile."
+    other = "The filing deadline is 30 days."
+    original = dict(SOURCE, excerpt=old_rate + " " + other)
+    correction = dict(SOURCE, id="correction", kind="correction", scope="Mileage allowance",
+                      excerpt=new_rate)
+    turn = evidence.Evidence("What is the mileage allowance and filing deadline?", [],
+                             passages=[correction, original])
+    packet = json.loads(turn.messages("")[1]["content"])
+    assert packet["evidence"]["S2"]["excerpt"] == other
+    answer = turn.render(json.dumps({"parts":[
+        {"kind":"quote","ref":"S1","quote":new_rate},
+        {"kind":"quote","ref":"S2","quote":old_rate}, {"kind":"conflict"},
+        {"kind":"quote","ref":"S2","quote":other}]}))
+    assert all(word in answer for word in ("52 credits", "30 days", "correction"))
+    assert "37 credits" not in answer and "sources disagree" not in answer
+
+
+def test_corrections_with_different_scopes_or_conflicting_values_stay_visible():
+    old = dict(SOURCE, excerpt="The mileage allowance is 37 credits per mile.")
+    first = dict(SOURCE, id="first", kind="correction", scope="Mileage allowance",
+                 excerpt="The mileage allowance is now 52 credits per mile.")
+    second = dict(first, id="second", excerpt="The mileage allowance is 54 credits per mile.")
+    turn = evidence.Evidence("What is the allowance?", [], passages=[old, first, second])
+    refs = turn.library_refs()
+    assert set(refs) == {"S2", "S3"}
+    answer = turn.render(json.dumps({"parts":[
+        {"kind":"quote","ref":key,"quote":row["excerpt"]} for key,row in refs.items()
+    ] + [{"kind":"conflict"}]}))
+    assert "sources disagree" in answer and "52 credits" in answer and "54 credits" in answer
+    # A restriction written only in the scope cannot override a general rate.
+    turn.passages = [old, dict(first, scope="Canada mileage allowance")]
+    assert set(turn.library_refs()) == {"S1","S2"}
+    # Neither does an exception in the actual policy text.
+    turn.passages = [dict(old, excerpt="The mileage allowance is 37 credits per mile for contractors."), first]
+    assert set(turn.library_refs()) == {"S1","S2"}

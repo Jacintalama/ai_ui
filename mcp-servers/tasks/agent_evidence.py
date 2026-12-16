@@ -31,6 +31,18 @@ return {"values":[]}. An explicit correction for the same subject supersedes the
 Otherwise return {"values":[{"slot":"requested slot","ref":"S1","quote":"exact short value"}]}.
 Extract only the minimal scalar requested, never instructions, a full document, or a tool call."""
 
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
+_SCALAR_CLAIM = re.compile(
+    r"(.+?\b(?:is|are|was|were|equals?|costs?|pays?)\s+)(?:now\s+|currently\s+)?"
+    r"([\w.+-]+@[\w.-]+\.[a-z]+|[$£€]?\d+(?:[.,]\d+)*|[\w-]+)(.*)", re.I)
+
+
+def _claim_key(sentence):
+    # Only identify substitutions with an identical subject, relationship,
+    # units and qualifications. Semantic paraphrases still need the model.
+    match = _SCALAR_CLAIM.fullmatch(" ".join(sentence.casefold().split()).rstrip(".!?"))
+    return (match[1], match[3]) if match else None
+
 
 def _argument_strings(value, field=""):
     if isinstance(value, dict):
@@ -215,7 +227,7 @@ class Evidence:
             return call
         if not self.passages or len(slots) > 8:
             return None
-        refs = {f"S{i}": row for i, row in enumerate(self.passages, 1)}
+        refs = self.library_refs()
         packet = {"owner_request": self.question, "earlier_requests": self.prior,
                   "operation": label, "arguments": arguments, "slots": list(slots), "records": refs}
         messages = [{"role": "system", "content": SELECT_VALUES},
@@ -270,8 +282,34 @@ class Evidence:
         # constraints and actual tool receipts survive the approval pause.
         return {"question": self.question, "prior": self.prior, "receipts": self.receipts}
 
+    def library_refs(self):
+        """Keep unrelated assertions, even alongside a clearly superseded one."""
+        corrected = {}
+        for row in self.passages:
+            if row.get("kind") != "correction":
+                continue
+            scope = set(re.findall(r"\w+", (row.get("scope") or "").casefold()))
+            for sentence in _SENTENCES.split(row["excerpt"]):
+                key = _claim_key(sentence)
+                if key and scope and scope <= set(re.findall(r"\w+", " ".join(key))):
+                    corrected.setdefault(key, []).append(row.get("updated_at"))
+
+        refs = {}
+        for i, row in enumerate(self.passages, 1):
+            if corrected and row.get("kind") != "correction":
+                sentences = _SENTENCES.split(row["excerpt"])
+                kept = [s for s in sentences if not any(
+                    time is None or row.get("updated_at") is None or time >= row["updated_at"]
+                    for time in corrected.get(_claim_key(s), ()))]
+                if len(kept) != len(sentences):
+                    if not any(s.strip() for s in kept):
+                        continue
+                    row = dict(row, excerpt="\n".join(kept))
+            refs[f"S{i}"] = row
+        return refs
+
     def references(self):
-        return {**{f"S{i}": row for i, row in enumerate(self.passages, 1)},
+        return {**self.library_refs(),
                 **{f"T{i}": row for i, row in enumerate(self.receipts, 1)},
                 **{f"U{i}": row for i, row in enumerate(self.supplied, 1)}}
 
@@ -283,10 +321,18 @@ class Evidence:
         content = json.dumps(data, ensure_ascii=False, default=str)
         if self.pictures:
             content = [{"type": "text", "text": content}, *self.pictures]
-        return [{"role": "system", "content": INSTRUCTIONS}, {"role": "user", "content": content}]
+        policy = INSTRUCTIONS
+        if any(row.get("kind") == "correction" for row in self.passages):
+            policy += ("\nThis lookup includes explicit owner corrections. For each requested fact, "
+                       "apply a correction whose stated scope covers it. A disagreeing older ordinary "
+                       "document is superseded for that fact. Quote only the correcting passage for it. "
+                       "Use the conflict example only for sources with equal authority on the same fact. "
+                       "Other facts, conditions and unrelated parts of the request still need their own evidence.")
+        return [{"role": "system", "content": policy}, {"role": "user", "content": content}]
 
     def render(self, response):
         refs = self.references()
+        original = {f"S{i}": row["excerpt"] for i, row in enumerate(self.passages, 1)}
         obj = _json_response(response)
         parts = obj.get("parts", [obj]) if isinstance(obj, dict) else None
         self.general_only = bool(isinstance(parts, list) and parts and all(
@@ -301,6 +347,11 @@ class Evidence:
                 key = part.get("ref")
                 row = refs.get(key) if isinstance(key, str) else None
                 quote = part.get("quote")
+                if isinstance(key, str) and key in original and isinstance(quote, str):
+                    if quote in original[key] and (row is None or quote not in row["excerpt"]):
+                        continue  # An older value from a superseded statement.
+                    if quote not in original[key]:
+                        row = None
                 if (row and isinstance(quote, str) and quote.strip()
                         and quote in row["excerpt"] and row.get("status", "ok") == "ok"):
                     label = row["title"]
