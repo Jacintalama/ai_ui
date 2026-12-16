@@ -34,6 +34,7 @@ import agent_approvals
 import agent_avatar
 import agent_activity
 import agent_brief
+import agent_evidence
 import agent_decider
 import agent_escalation
 import agent_graph
@@ -61,7 +62,8 @@ from agent_runner import (CHANNEL_HTTP_TIMEOUT_SECONDS,
                           CHAT_TOKEN_TTL_SECONDS, FREE_POOL_EXHAUSTED,
                           ROUTER_EXHAUSTED, _chat, _list_agents,
                           _owui_user_id_for, _post_chat)
-from agent_tools import execute_tool_call, tools_barred, tools_that_ran
+from agent_tools import (ToolOutcome, arguments_of, called_tool_name, execute_tool_call,
+                         tools_barred, tools_that_ran)
 from db import session
 from models import BotState
 from owui_token import mint_owui_token, session_stamp_for
@@ -461,7 +463,7 @@ def _trim_for_storage(conversation: list[dict]) -> list[dict]:
 
 
 def _pending_payload(user_email: str, agent_id: str,
-                     err: agent_access.ApprovalRequired) -> dict:
+                     err: agent_access.ApprovalRequired, evidence=None) -> dict:
     return {"pending": {
         "agent_id": agent_id,
         # Carried so the resume can check the person answering is the person
@@ -469,6 +471,7 @@ def _pending_payload(user_email: str, agent_id: str,
         "user_email": user_email,
         "calls": err.calls,
         "conversation": _trim_for_storage(err.conversation),
+        **({"evidence_request": evidence.pending()} if evidence else {}),
     }}
 
 
@@ -534,6 +537,10 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
     """
     token, tools, level, agent, roster = await _resolve_agent_row(
         user_email, agent_id)
+    evidence = (await agent_evidence.for_turn(user_email, agent_id)
+                if surface == agent_access.SURFACE_CHANNEL and not tools_barred() else None)
+    if evidence is not None:
+        evidence.read_user_input(messages)
     # Who is asking. The room says so through agent_escalation.asking,
     # because only it can tell the person's words from its own PASS
     # instruction; every other chat surface hands this the person's own
@@ -597,7 +604,7 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
                 timeout=(COLLEAGUE_HTTP_TIMEOUT_SECONDS
                          if surface == agent_access.SURFACE_COLLEAGUE
                          else CHANNEL_HTTP_TIMEOUT_SECONDS),
-                intent=intent, usage=usage)
+                intent=intent, usage=usage, **({"evidence": evidence} if evidence else {}))
             outcome = "completed"
             if not answer and notes:
                 # The loop writes a note when it stops at the iteration cap or
@@ -614,14 +621,15 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
             # here.
             # Not on a turn with no tools (teach.py): those words are a
             # stranger's email, and must not become what an agent remembers.
-            if not tools_barred():
+            if not tools_barred() and not (evidence and evidence.passages):
                 agent_memory.schedule_reflection(
                     user_email, agent, token, _last_user_text(messages), answer)
             return {"answer": answer, "notes": notes,
+                    **({"private_sources": True} if evidence and evidence.passages else {}),
                     "used": list(usage.called), "ran": list(usage.ran)}
         except agent_access.ApprovalRequired as err:
             outcome = STATUS_WAITING
-            return _pending_payload(user_email, agent_id, err)
+            return _pending_payload(user_email, agent_id, err, evidence)
         finally:
             await agent_activity.finish_run(run_id, outcome, usage=usage)
 
@@ -679,22 +687,29 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
                           "run that.", "notes": []}
 
     convo = list(conversation)
+    evidence = await agent_evidence.for_turn(user_email, agent_id)
+    if evidence:
+        evidence.read_user_input(convo)
     for call in calls:
         call = call if isinstance(call, dict) else {}
         fn = call.get("function")
         fn = fn if isinstance(fn, dict) else {}
         raw_name = fn.get("name")
         name = raw_name.strip() if isinstance(raw_name, str) else ""
+        receipt = ToolOutcome() if evidence else None
         if approved:
             # tools, not anything the caller sent: same rule as the turn
             # endpoint, and the reason execute_tool_call takes this argument.
             # agent_id goes with it so a tool that acts as the agent still
             # knows which agent this is on the resumed half of the turn.
             result = await execute_tool_call(call, user_email, tools or None,
-                                             agent_id)
+                                             agent_id, **({"outcome": receipt} if receipt else {}))
         else:
             result = (REFUSED_BY_OWNER + ", so " + (name or "that tool")
                       + " was not run.")
+        if evidence:
+            label = called_tool_name(name, arguments_of(call)) or name
+            evidence.record(label, receipt.status if approved else "refused", result)
         # Every tool_call in the held assistant message needs a matching tool
         # message before the next completion, approved or not.
         convo.append({"role": "tool", "tool_call_id": call.get("id"),
@@ -724,7 +739,8 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
                     level, None, agent_access.SURFACE_CHANNEL),
                 max_iterations=CHANNEL_MAX_TOOL_ITERATIONS,
                 timeout=CHANNEL_HTTP_TIMEOUT_SECONDS,
-                intent=agent_escalation.Intent(follow_up=True), usage=usage)
+                intent=agent_escalation.Intent(follow_up=True), usage=usage,
+                **({"evidence": evidence} if evidence else {}))
             outcome = "completed"
             if not answer and notes:
                 # The loop writes a note when it stops at the iteration cap or
@@ -739,11 +755,12 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
             # This path returns straight to the approval handler without passing
             # through _turn_for, and it is where "Done, I added the page" style
             # replies come from, so it scrubs the same way.
-            return {"answer": agent_routing.scrub_long_dashes(answer),
+            return {"answer": answer if evidence else agent_routing.scrub_long_dashes(answer),
+                    **({"private_sources": True} if evidence and evidence.passages else {}),
                     "notes": notes}
         except agent_access.ApprovalRequired as err:
             outcome = STATUS_WAITING
-            return _pending_payload(user_email, agent_id, err)
+            return _pending_payload(user_email, agent_id, err, evidence)
         finally:
             await agent_activity.finish_run(run_id, outcome, usage=usage)
 
@@ -1604,8 +1621,9 @@ async def _turn_for(user_email: str, agent: dict, messages: list[dict],
     out = dict(out)  # Defensive copy: caller must never get a shared dict modified
     # Scrubbed, not requested: the brief forbids long dashes and the model
     # used one in 25 of 36 replies anyway.
-    out["answer"] = agent_routing.scrub_long_dashes(
-        agent_routing.strip_leading_labels(out.get("answer"), names))
+    if not out.get("private_sources"):
+        out["answer"] = agent_routing.scrub_long_dashes(
+            agent_routing.strip_leading_labels(out.get("answer"), names))
     out["agent"] = {"id": agent["id"], "name": agent.get("name") or agent["id"]}
     return out
 
