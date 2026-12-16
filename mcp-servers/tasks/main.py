@@ -183,6 +183,15 @@ async def lifespan(app: FastAPI):
     except Exception as exc:                                # noqa: BLE001
         logger.warning("trello_poll_loop NOT started: %s", exc)
 
+    # Website chatbots keep visitors' chats 30 days (2026-12-15): once an
+    # hour, older chats are deleted. Same guard as the loops above.
+    try:
+        from site_leads import sweep_loop as sitebot_sweep_loop
+        asyncio.create_task(sitebot_sweep_loop())
+        logger.info("site chatbot sweep scheduled")
+    except Exception as exc:                                # noqa: BLE001
+        logger.warning("site chatbot sweep NOT started: %s", exc)
+
     # Ask each connected account, about once a day, whether its credential
     # still works (2026-11-13). `connection_health` learns from the calls
     # people make, which leaves out every connector nobody used this week:

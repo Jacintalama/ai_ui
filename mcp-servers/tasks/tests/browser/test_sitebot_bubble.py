@@ -5,6 +5,7 @@ platform (https://ai.test) serves the script, the config and the answers.
 """
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -15,6 +16,10 @@ SITE = """<!doctype html><html><head><style>button{background:red!important;font
 div{display:none}</style></head><body><h1>Rosa's Bakery</h1>
 <script src="https://ai.test/tasks/static/sitebot.js" data-key="sb_abc" async></script></body></html>"""
 NASTY = '<img src=x onerror="window.owned=1">We open at <b>7am</b>.'
+
+
+class Calls(list):
+    """The asks a page made, with the leads it sent as .leads."""
 
 
 @pytest.fixture(scope="module")
@@ -28,9 +33,10 @@ def browser():
         b.close()
 
 
-def _open(browser, config_status=200):
+def _open(browser, config_status=200, config=None, reply=None, lead_status=200):
     page = browser.new_page()
-    asked = []
+    asked = Calls()
+    leads = asked.leads = []
 
     def answer(route):
         url = route.request.url
@@ -41,18 +47,27 @@ def _open(browser, config_status=200):
             return route.fulfill(body=JS, content_type="application/javascript")
         if url.endswith("/config"):
             return route.fulfill(status=config_status, headers=cors, content_type="application/json",
-                                 body=json.dumps({"name": "Rosa's Bakery", "greeting": "Hi! Ask me anything.",
-                                                  "colour": "#aa3300"}))
+                                 body=json.dumps(config or {"name": "Rosa's Bakery", "greeting": "Hi! Ask me anything.",
+                                                            "colour": "#aa3300"}))
+        if url.endswith("/lead"):
+            if route.request.method == "OPTIONS":
+                return route.fulfill(status=204, headers=dict(cors, **{
+                    "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type"}))
+            leads.append(json.loads(route.request.post_data))
+            body = ({"thanks": "Thanks, Ana! Rosa's Bakery has your details and will get back to you."}
+                    if lead_status == 200 else {"detail": "That email address does not look right."})
+            return route.fulfill(status=lead_status, headers=cors, content_type="application/json",
+                                 body=json.dumps(body))
         if url.endswith("/ask"):
             if route.request.method == "OPTIONS":
                 return route.fulfill(status=204, headers=dict(cors, **{
                     "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type"}))
             asked.append(json.loads(route.request.post_data))
             return route.fulfill(headers=cors, content_type="application/json",
-                                 body=json.dumps({"answer": NASTY}))
+                                 body=json.dumps(reply or {"answer": NASTY}))
         return route.abort()
     page.route("**/*", answer)
-    page.goto("https://rosasbakery.com/")
+    page.goto("https://rosasbakery.com/menu?session=abc123")
     return page, asked
 
 
@@ -65,6 +80,8 @@ def test_a_visitor_asks_and_the_answer_is_text_never_markup(browser):
     page.get_by_label("Your question").press("Enter")
     page.get_by_text("We open at", exact=False).wait_for()
     assert asked[0]["messages"] == [{"role": "user", "content": "When do you open?"}]
+    assert asked[0]["page"] == "https://rosasbakery.com/menu"      # no query: it can carry tokens
+    assert re.fullmatch(r"[A-Za-z0-9_-]{24}", asked[0]["chat"])
     assert page.evaluate("window.owned") is None
     shown = page.locator(".m.bot").last.text_content()
     assert shown == NASTY                       # shown as the characters it is
@@ -109,4 +126,82 @@ def test_bold_and_bullets_show_as_such_and_markup_stays_text(browser):
     assert got["text"] == '• Personal: free\n• <img src=x onerror="window.owned=1"> x'
     assert got["bold"] == ["Personal:", "x"]
     assert got["imgs"] == 0 and page.evaluate("window.owned") is None
+    page.close()
+
+
+LEADS_ON = {"name": "Rosa's Bakery", "greeting": "Hi!", "colour": "#aa3300", "leads": True,
+            "notice": "This chat is shared with Rosa's Bakery."}
+UNSURE = {"answer": "I'm not sure about vegan cakes. You can leave your details here.",
+          "offer_contact": True}
+
+
+def _ask(page, q):
+    page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]").click()
+    page.get_by_label("Your question").fill(q)
+    page.get_by_label("Your question").press("Enter")
+
+
+def test_an_unsure_answer_offers_the_form_and_a_lead_goes_with_its_chat(browser):
+    page, asked = _open(browser, config=LEADS_ON, reply=UNSURE)
+    page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]").wait_for()
+    _ask(page, "Do you make vegan cakes?")
+    assert page.get_by_text("This chat is shared with Rosa's Bakery.").is_visible()
+    offer = page.locator(".offer").get_by_role("button", name="Leave your details")
+    offer.wait_for()
+    offer.click()
+    form = page.get_by_role("form", name="Leave your details")
+    assert form.is_visible()
+    assert page.get_by_label("Message (optional)").input_value() == "Do you make vegan cakes?"
+    # Neither a name nor a way to reach them: said here, nothing sent.
+    page.locator(".lead .send").click()
+    assert page.get_by_role("alert").text_content() == "Please add your name."
+    page.get_by_label("Name").fill("Ana Cruz")
+    page.locator(".lead .send").click()
+    assert "email or a phone" in page.get_by_role("alert").text_content()
+    assert asked.leads == []
+    page.get_by_label("Email").fill("ana@example.com")
+    page.locator(".lead .send").click()
+    page.get_by_text("Thanks, Ana!", exact=False).wait_for()
+    sent = asked.leads[0]
+    assert sent["name"] == "Ana Cruz" and sent["email"] == "ana@example.com"
+    assert sent["chat"] == asked[0]["chat"] and sent["page"] == "https://rosasbakery.com/menu"
+    assert sent["company_site"] == ""
+    assert not form.is_visible() and page.locator(".offer").count() == 0
+    # Once sent, it is not offered again in this tab.
+    assert page.get_by_role("button", name="Leave your details").count() == 0
+    page.close()
+
+
+def test_a_refused_lead_says_why_and_keeps_what_was_typed(browser):
+    page, _ = _open(browser, config=LEADS_ON, lead_status=400)
+    page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]").click()
+    page.get_by_role("button", name="Leave your details").click()
+    page.get_by_label("Name").fill("Ana")
+    page.get_by_label("Email").fill("ana@example")
+    page.locator(".lead .send").click()
+    page.get_by_text("That email address does not look right.").wait_for()
+    assert page.get_by_label("Name").input_value() == "Ana"
+    page.keyboard.press("Escape")                  # back to the chat, not closed
+    assert page.get_by_label("Your question").is_visible()
+    page.close()
+
+
+def test_the_hidden_field_is_out_of_sight_and_out_of_reach(browser):
+    page, _ = _open(browser, config=LEADS_ON)
+    page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]").click()
+    page.get_by_role("button", name="Leave your details").click()
+    hp = page.locator(".hp input")
+    assert hp.evaluate("i => i.tabIndex") == -1
+    box = hp.bounding_box()
+    assert box is None or box["x"] < 0
+    page.close()
+
+
+def test_with_the_form_off_there_is_no_form_and_no_line(browser):
+    page, _ = _open(browser, config=dict(LEADS_ON, leads=False, notice=""), reply=UNSURE)
+    page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]").wait_for()
+    _ask(page, "vegan?")
+    page.get_by_text("I'm not sure", exact=False).wait_for()
+    assert page.get_by_role("button", name="Leave your details").count() == 0
+    assert page.get_by_text("This chat is shared").count() == 0
     page.close()
