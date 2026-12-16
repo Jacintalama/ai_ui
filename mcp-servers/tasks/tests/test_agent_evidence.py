@@ -391,3 +391,18 @@ def test_corrections_with_different_scopes_or_conflicting_values_stay_visible():
     # Neither does an exception in the actual policy text.
     turn.passages = [dict(old, excerpt="The mileage allowance is 37 credits per mile for contractors."), first]
     assert set(turn.library_refs()) == {"S1","S2"}
+
+
+def test_current_value_correction_supersedes_the_exact_scoped_subject():
+    scope = "internal visitor badge phrase"
+    old = "The internal visitor badge phrase is violet-abc."
+    new = "The current internal visitor badge phrase is amber-abc."
+    exception = "The internal visitor badge phrase is silver-abc for contractors."
+    doc = dict(SOURCE, excerpt=old + " " + exception)
+    correction = dict(SOURCE, id="correction", kind="correction", scope=scope, excerpt=new)
+    turn = evidence.Evidence("What is the internal visitor badge phrase?", [],
+                             passages=[correction, doc])
+    assert turn.library_refs()["S2"]["excerpt"] == exception
+    assert turn.library_refs()["S1"]["excerpt"] == new
+    turn.passages = [dict(correction, scope="current " + scope), doc]
+    assert turn.library_refs()["S2"]["excerpt"] == doc["excerpt"]

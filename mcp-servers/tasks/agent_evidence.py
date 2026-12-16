@@ -288,11 +288,20 @@ class Evidence:
         for row in self.passages:
             if row.get("kind") != "correction":
                 continue
-            scope = set(re.findall(r"\w+", (row.get("scope") or "").casefold()))
+            scope_text = " ".join((row.get("scope") or "").casefold().split())
+            scope = set(re.findall(r"\w+", scope_text))
             for sentence in _SENTENCES.split(row["excerpt"]):
                 key = _claim_key(sentence)
                 if key and scope and scope <= set(re.findall(r"\w+", " ".join(key))):
-                    corrected.setdefault(key, []).append(row.get("updated_at"))
+                    updated_at = row.get("updated_at")
+                    corrected.setdefault(key, []).append(updated_at)
+                    # "The current badge phrase is X" updates "The badge phrase
+                    # is Y" when the owner scoped the correction to "badge phrase".
+                    # Keep the verb, units and trailing qualifications in the key.
+                    subject, _, verb = key[0].rstrip().rpartition(" ")
+                    if subject == "the current " + scope_text:
+                        prior_key = ("the " + scope_text + " " + verb + " ", key[1])
+                        corrected.setdefault(prior_key, []).append(updated_at)
 
         refs = {}
         for i, row in enumerate(self.passages, 1):
