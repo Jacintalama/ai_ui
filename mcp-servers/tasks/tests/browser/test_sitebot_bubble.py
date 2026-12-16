@@ -90,3 +90,23 @@ def test_off_or_on_the_wrong_site_it_shows_nothing(browser):
     page.wait_for_timeout(500)
     assert page.locator("button[aria-label^='Chat with']").count() == 0
     page.close()
+
+
+def test_bold_and_bullets_show_as_such_and_markup_stays_text(browser):
+    """2026-12-16: the first live answer was a price list full of ** and - ."""
+    page = browser.new_page()
+    page.route("**/*", lambda r: r.fulfill(body="<!doctype html><body></body>",
+                                           content_type="text/html"))
+    page.goto("https://rosasbakery.com/")
+    page.add_script_tag(content=JS)
+    got = page.evaluate("""() => {
+        const d = document.createElement('div');
+        window.IOSiteBot.fill(d, '- **Personal:** free\\n* <img src=x onerror="window.owned=1"> **x**');
+        document.body.appendChild(d);
+        return {text: d.textContent, bold: [...d.querySelectorAll('b')].map(b => b.textContent),
+                imgs: d.querySelectorAll('img').length};
+    }""")
+    assert got["text"] == '• Personal: free\n• <img src=x onerror="window.owned=1"> x'
+    assert got["bold"] == ["Personal:", "x"]
+    assert got["imgs"] == 0 and page.evaluate("window.owned") is None
+    page.close()

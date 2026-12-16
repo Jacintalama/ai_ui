@@ -57,6 +57,15 @@ async def _run(sql: str, params: dict) -> list[dict]:
         return rows
 
 
+async def _owns_agent(email: str, agent_id: str) -> bool:
+    """Whether this agent is one of the owner's own (Open WebUI's model rows)."""
+    rows = await _run(
+        "SELECT 1 AS ok FROM public.model m JOIN public.user u ON u.id = m.user_id "
+        "WHERE lower(u.email) = lower(:e) AND m.id = :a LIMIT 1",
+        {"e": email, "a": agent_id})
+    return bool(rows)
+
+
 async def _token_for(email: str) -> str:
     """A five-minute Open WebUI token for the OWNER, for one completion."""
     import agent_memory
@@ -184,7 +193,11 @@ def name_from(pages: list, url: str) -> str:
 
 _COLS = ("id::text AS id, name, site_url, facts, greeting, colour, domains, daily_cap, "
          "enabled, public_key, hook_key, CASE WHEN answers_day = current_date "
-         "THEN answers ELSE 0 END AS answers_today, created_at, updated_at")
+         "THEN answers ELSE 0 END AS answers_today, created_at, updated_at, "
+         "agent_id, pages, read_at")
+#: The most page addresses kept; read_site reads at most 8.
+MAX_PAGES = 12
+AGENT_ID = re.compile(r"^agent-[A-Za-z0-9_-]{1,100}$")
 
 
 def is_id(v) -> bool:
@@ -195,9 +208,31 @@ def is_id(v) -> bool:
         return False
 
 
-async def list_for(email: str) -> list[dict]:
+async def list_for(email: str, agent_id: str = "") -> list[dict]:
+    if agent_id:
+        return await _run(f"SELECT {_COLS} FROM tasks.site_chatbot WHERE user_email = :e "
+                          "AND agent_id = :a ORDER BY updated_at DESC",
+                          {"e": email, "a": agent_id})
     return await _run(f"SELECT {_COLS} FROM tasks.site_chatbot WHERE user_email = :e "
                       "ORDER BY updated_at DESC", {"e": email})
+
+
+def clean_pages(values, site_url: str) -> list[str]:
+    """Page addresses on the chatbot's own site only, http(s), unique, capped.
+    The owner's page sends back what a re-read found; nothing else gets in."""
+    host = host_of(site_url)
+    twins = set(default_domains(site_url)) if host else set()
+    out: list[str] = []
+    for v in values if isinstance(values, list) else []:
+        u = str(v or "").strip()[:500]
+        if not u.lower().startswith(("http://", "https://")):
+            continue
+        if host_of(u) not in twins or u in out:
+            continue
+        out.append(u)
+        if len(out) >= MAX_PAGES:
+            break
+    return out
 
 
 async def get(email: str, bid: str) -> dict | None:
@@ -208,8 +243,8 @@ async def get(email: str, bid: str) -> dict | None:
     return rows[0] if rows else None
 
 
-async def write_facts(email: str, name: str, url: str) -> tuple[str, str, int]:
-    """(name, facts, pages read) from the site. Raises Refused."""
+async def write_facts(email: str, name: str, url: str) -> tuple[str, str, list[str]]:
+    """(name, facts, the addresses of the pages read) from the site. Raises Refused."""
     try:
         pages = await _read_site(url)
     except site_reader.Unreadable as exc:
@@ -225,10 +260,10 @@ async def write_facts(email: str, name: str, url: str) -> tuple[str, str, int]:
     facts = facts.strip()[:MAX_FACTS]
     if not facts:
         raise Refused("The site was read, but no facts came back. Try again in a minute.")
-    return name, facts, len(pages)
+    return name, facts, [p.url for p in pages][:MAX_PAGES]
 
 
-async def make(email: str, url: str, name: str = "") -> dict:
+async def make(email: str, url: str, name: str = "", agent_id: str = "") -> dict:
     url = site_reader.normalise(url)
     if not host_of(url):
         raise Refused("Give your website's address, for example mysite.com.")
@@ -237,18 +272,30 @@ async def make(email: str, url: str, name: str = "") -> dict:
     if have and have[0]["n"] >= MAX_BOTS:
         raise Refused(f"You have {MAX_BOTS} website chatbots, the most there can be. "
                       "Delete one first.")
-    name, facts, read = await write_facts(email, (name or "").strip()[:80], url)
+    agent_id = await _checked_agent(email, agent_id)
+    name, facts, pages = await write_facts(email, (name or "").strip()[:80], url)
     rows = await _run(
         "INSERT INTO tasks.site_chatbot (user_email, name, site_url, facts, greeting, "
-        "domains, daily_cap, public_key, hook_key) VALUES (:e, :n, :u, :f, :g, :d, :c, :p, :h) "
+        "domains, daily_cap, public_key, hook_key, agent_id, pages, read_at) "
+        "VALUES (:e, :n, :u, :f, :g, :d, :c, :p, :h, :a, :pg, now()) "
         "RETURNING id::text AS id",
         {"e": email, "n": name, "u": url, "f": facts,
          "g": f"Hi! Ask me anything about {name}.", "d": default_domains(url),
          "c": DAILY_CAP, "p": "sb_" + secrets.token_urlsafe(18),
-         "h": "sbh_" + secrets.token_urlsafe(24)})
+         "h": "sbh_" + secrets.token_urlsafe(24), "a": agent_id, "pg": pages})
     bot = await get(email, rows[0]["id"])
-    bot["pages_read"] = read
+    bot["pages_read"] = len(pages)
     return bot
+
+
+async def _checked_agent(email: str, agent_id) -> str | None:
+    """None to clear, else an agent of the owner's own. Raises Refused."""
+    agent_id = str(agent_id or "").strip()
+    if not agent_id:
+        return None
+    if not AGENT_ID.match(agent_id) or not await _owns_agent(email, agent_id):
+        raise Refused("Pick one of your own agents to look after it.")
+    return agent_id
 
 
 async def update(email: str, bid: str, changes: dict) -> dict:
@@ -283,6 +330,13 @@ async def update(email: str, bid: str, changes: dict) -> dict:
             raise Refused("The daily limit must be a number.") from None
         sets.append("daily_cap = :cap")
         params["cap"] = max(1, min(cap, 1000))
+    if "agent_id" in changes:
+        sets.append("agent_id = :agent")
+        params["agent"] = await _checked_agent(email, changes["agent_id"])
+    if "pages" in changes and "facts" in changes:
+        # Only with facts: the pages say where THESE facts came from.
+        sets.append("pages = :pages, read_at = now()")
+        params["pages"] = clean_pages(changes["pages"], bot["site_url"])
     if "enabled" in changes:
         if changes["enabled"] and not (params.get("facts", bot["facts"]) or "").strip():
             raise Refused("The chatbot has no facts yet, so it cannot be turned on.")
@@ -300,8 +354,8 @@ async def reread(email: str, bid: str) -> dict:
     bot = await get(email, bid)
     if not bot:
         raise Refused("That chatbot was not found.")
-    _, facts, read = await write_facts(email, bot["name"], bot["site_url"])
-    return {"facts": facts, "pages_read": read}
+    _, facts, pages = await write_facts(email, bot["name"], bot["site_url"])
+    return {"facts": facts, "pages_read": len(pages), "pages": pages}
 
 
 async def delete(email: str, bid: str) -> bool:

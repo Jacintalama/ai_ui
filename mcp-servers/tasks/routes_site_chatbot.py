@@ -4,7 +4,9 @@ The owner, signed in:
     GET    /api/tasks/sitebots               yours
     POST   /api/tasks/sitebots               {url, name?} read the site, write the facts
     GET    /api/tasks/sitebots/{id}
-    PATCH  /api/tasks/sitebots/{id}          facts, name, greeting, colour, domains, daily_cap, enabled
+    GET    /api/tasks/sitebots?agent=<id>    the ones that agent looks after
+    PATCH  /api/tasks/sitebots/{id}          facts (+ pages), name, greeting, colour,
+                                             domains, daily_cap, enabled, agent_id
     POST   /api/tasks/sitebots/{id}/reread   fresh facts from the site, not saved
     POST   /api/tasks/sitebots/{id}/ask      the preview, on or off
     DELETE /api/tasks/sitebots/{id}
@@ -36,6 +38,7 @@ router = APIRouter()
 class MakeBody(BaseModel):
     url: str = Field(..., max_length=500)
     name: str = Field("", max_length=80)
+    agent_id: str = Field("", max_length=120)
 
 
 class AskBody(BaseModel):
@@ -50,6 +53,7 @@ class HookBody(BaseModel):
 def _shown(bot: dict) -> dict:
     out = {k: v for k, v in bot.items() if k != "user_email"}
     out["domains"] = list(out.get("domains") or [])
+    out["pages"] = list(out.get("pages") or [])
     return out
 
 
@@ -60,14 +64,14 @@ def _refused(exc: bots.Refused) -> HTTPException:
 # --- the owner ---------------------------------------------------------------------
 
 @router.get("/sitebots")
-async def list_mine(user: CurrentUser = Depends(current_user)):
-    return {"bots": [_shown(b) for b in await bots.list_for(user.email)]}
+async def list_mine(agent: str = "", user: CurrentUser = Depends(current_user)):
+    return {"bots": [_shown(b) for b in await bots.list_for(user.email, agent[:120])]}
 
 
 @router.post("/sitebots")
 async def make(body: MakeBody, user: CurrentUser = Depends(current_user)):
     try:
-        return _shown(await bots.make(user.email, body.url, body.name))
+        return _shown(await bots.make(user.email, body.url, body.name, body.agent_id))
     except bots.Refused as exc:
         raise _refused(exc) from None
 

@@ -4,6 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Agents</title>
+<script>
+  // Only the agent form, over the office (2026-12-16, "make sure the agents
+  // can be edited in here"). The office frames this page with ?edit=<id>&bare=1
+  // and shows nothing of it but the form, so editing never leaves the floor.
+  // Framed only: opened on its own, bare means nothing.
+  (function () {
+    var q = new URLSearchParams(window.location.search);
+    if (q.get("bare") === "1" && window.parent !== window) {
+      document.documentElement.classList.add("aiui-bare");
+    }
+  })();
+</script>
 <style>
   :root {
     --bg:           #0a0a0b;
@@ -796,6 +808,11 @@
      markup, drew over the panel it had just opened. Escape closes
      Connections first, so it has to be the one on top. */
   #connections-overlay { z-index: 51; }
+  /* Bare: the form and anything it opens over itself, nothing else. */
+  html.aiui-bare, html.aiui-bare body { background: transparent; overflow: hidden; }
+  html.aiui-bare body * { visibility: hidden; }
+  html.aiui-bare .modal-overlay:not([hidden]),
+  html.aiui-bare .modal-overlay:not([hidden]) * { visibility: visible; }
 </style>
 <script src="/tasks/static/vendor/htmx.min.js"></script>
 <script src="/tasks/static/vendor/sse.js"></script>
@@ -3207,6 +3224,28 @@
 
     function closeForm() { closeDialog("agent-overlay"); }
 
+    // Bare, the form closing is the end of this frame's job: the office
+    // takes the frame away and reads its agents again.
+    function formDoneBare(missing) {
+      if (!document.documentElement.classList.contains("aiui-bare")) return;
+      try {
+        window.parent.postMessage({ type: "aiui-agent-form-done",
+                                    missing: !!missing }, window.location.origin);
+      } catch (e) { /* the office is gone */ }
+    }
+
+    // ?edit=<id> opens that agent's form once the list is in. Only the
+    // viewer's own agent, the same rule as the office's Edit message.
+    function editFromAddress() {
+      var id = new URLSearchParams(window.location.search).get("edit");
+      if (!id) return;
+      var agent = state.agents.filter(function (m) {
+        return m.id === id && m.user_id === state.me;
+      })[0];
+      if (agent) openForm(agent);
+      else formDoneBare(true);
+    }
+
     // The agent form and Connections behave the way the clear confirm already
     // does (agent-chat.js, showClear): focus moves in when one opens and goes
     // back to whatever opened it when it closes. Kept per overlay, because
@@ -3228,6 +3267,7 @@
       var overlay = document.getElementById(id);
       if (!overlay || overlay.hidden) return false;
       overlay.hidden = true;
+      if (id === "agent-overlay") formDoneBare();
       var back = dialogOpener[id];
       dialogOpener[id] = null;
       if (back && back.isConnected && typeof back.focus === "function") {
@@ -4358,6 +4398,8 @@
     // once per page load, not once per list refresh.
     Promise.all([seed().then(load), loadTools(), loadSkills()]).then(function () {
       window.__aiuiAgents.ready = true;
+      editFromAddress();
+      if (document.documentElement.classList.contains("aiui-bare")) return;
       watchActivity();
     });
   })();
@@ -5439,6 +5481,8 @@
     var onPhoneList = window.matchMedia("(max-width: 699px)").matches &&
       !!layout && layout.getAttribute("data-pane") === "list";
     if (onPhoneList) { /* the list is showing; the office waits to be asked */ }
+    // Bare is the form over an office already: never a second floor in it.
+    else if (document.documentElement.classList.contains("aiui-bare")) { /* nothing */ }
     else if (saved(VIEW_KEY) === "1" && !(asked && asked.value)) show();
     else hide();
 

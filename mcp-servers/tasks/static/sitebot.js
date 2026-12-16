@@ -4,8 +4,10 @@
  *   <script src="https://HOST/tasks/static/sitebot.js" data-key="sb_..." async></script>
  *
  * Everything lives in a shadow root, so the site's CSS cannot reach it and
- * its CSS cannot reach the site. Answers are set with textContent only:
- * what a model wrote never becomes markup on somebody's website.
+ * its CSS cannot reach the site. Answers are built from text nodes only
+ * (fill below): **bold** becomes a <b> holding text and "- " lines become
+ * bullets, and nothing a model wrote is ever parsed as markup on somebody's
+ * website.
  *
  * The owner's preview mounts the same bubble with window.IOSiteBot.mount
  * and its own `ask`, so what they try is what visitors get.
@@ -44,6 +46,23 @@
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
+  }
+
+  // A model writes markdown; the bubble shows it as text, not as stars and
+  // dashes (2026-12-16, the first live answer was a price list in "**" and
+  // "- "). Only bold and bullets, and only ever as text nodes.
+  function fill(node, text) {
+    String(text).split("\n").forEach(function (line, i) {
+      if (i) node.appendChild(document.createTextNode("\n"));
+      var bullet = /^\s*[-*]\s+/.exec(line);
+      if (bullet) line = "\u2022 " + line.slice(bullet[0].length);
+      line = line.replace(/^#{1,6}\s+/, "");
+      line.split(/\*\*(.+?)\*\*/).forEach(function (part, j) {
+        if (!part) return;
+        if (j % 2) { var b = document.createElement("b"); b.textContent = part; node.appendChild(b); }
+        else node.appendChild(document.createTextNode(part));
+      });
+    });
   }
 
   function mount(opts) {
@@ -102,7 +121,8 @@
     try { chat = JSON.parse(sessionStorage.getItem(store) || "[]") || []; } catch (e) { chat = []; }
 
     function say(role, text) {
-      var m = el("div", "m " + (role === "user" ? "me" : "bot"), text);
+      var m = el("div", "m " + (role === "user" ? "me" : "bot"), role === "user" ? text : null);
+      if (role !== "user") fill(m, text);
       if (role === "user") m.style.background = colour;
       log.appendChild(m);
       log.scrollTop = log.scrollHeight;
@@ -161,7 +181,7 @@
     };
   }
 
-  window.IOSiteBot = { mount: mount };
+  window.IOSiteBot = { mount: mount, fill: fill };
 
   var me = document.currentScript;
   var key = me && me.getAttribute("data-key");

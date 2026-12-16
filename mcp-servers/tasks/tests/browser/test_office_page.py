@@ -711,11 +711,13 @@ def test_an_idle_agent_shows_its_job_instead(page):
 # is embedded in two places: the shell pane and the floating window.
 
 def test_every_link_out_of_the_office_leaves_the_frame(page):
+    # _blank leaves it too: the website links on an agent's card (2026-12-16)
+    # open the person's own site, or the chatbot page, in a tab of its own.
     page.locator('.who[data-id="agent-iris-a103"]').click()
     page.wait_for_timeout(150)
     bad = page.evaluate(
         "() => [...document.querySelectorAll('a[href]')]"
-        "  .filter(a => a.getAttribute('target') !== '_top')"
+        "  .filter(a => !['_top', '_blank'].includes(a.getAttribute('target')))"
         "  .map(a => a.getAttribute('href'))")
     assert bad == [], bad
 
@@ -3073,3 +3075,72 @@ def test_the_office_names_each_meeting_thing_once():
     css = (here / "office" / "css" / "dock.css").read_text(encoding="utf-8")
     block = css[css.index(".cw-head .cw-meet {"):]
     assert "text-transform: uppercase" not in block[:block.index("}")]
+
+
+# --- an agent's website, and editing in the office (2026-12-16) ---------------
+# Owner: "make sure the agents can be edited in here" and "add the webhook also
+# in here, like what website they manage and what they scraped".
+
+SITEBOT = {"id": "6f1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "name": "Rosa's Bakery",
+           "site_url": "https://rosasbakery.com", "agent_id": "agent-iris-a103",
+           "facts": "Hours\n<img src=x onerror=window.__hit=1> Mon to Sat",
+           "enabled": True, "public_key": "sb_pub", "hook_key": "sbh_secret",
+           "answers_today": 3, "daily_cap": 200, "colour": "#0e7490",
+           "pages": ["https://rosasbakery.com/", "https://rosasbakery.com/hours"],
+           "read_at": "2026-12-16T07:00:00Z", "domains": ["rosasbakery.com"]}
+
+
+def _with_sitebot(page):
+    page.route("**/api/tasks/sitebots**", lambda r: r.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"bots": [SITEBOT]})))
+    page.reload()
+    page.wait_for_selector(".who", state="visible")
+
+
+def test_an_agent_shows_the_website_it_looks_after_and_its_webhook(page):
+    _with_sitebot(page)
+    page.locator('.who[data-id="agent-iris-a103"]').click()
+    card = page.locator("#side-agent .site-card")
+    assert card.count() == 1
+    text = card.inner_text()
+    assert "Rosa's Bakery" in text and "answered today 3 of 200" in text
+    assert "Read from 2 page(s)" in text
+    page.locator("#side-agent .site-more summary").nth(0).click()
+    assert "https://rosasbakery.com/hours" in card.inner_text()
+    pres = card.locator(".site-pre").all_text_contents()
+    assert any("/api/tasks/sitebot/hook/sbh_secret" in p for p in pres)
+    assert any('data-key="sb_pub"' in p for p in pres)
+    # What a site said is shown as text, never as markup.
+    assert any("<img src=x" in p for p in pres)
+    assert page.evaluate("() => window.__hit") is None
+
+
+def test_an_agent_with_no_website_offers_to_give_it_one(page):
+    _with_sitebot(page)
+    page.locator('.who[data-id="agent-research-assistant-0001"]').click()
+    side = page.locator("#side-agent")
+    assert side.locator(".site-card").count() == 0
+    give = side.locator("a.site-give")
+    assert "site-chatbots.html?agent=" in give.get_attribute("href")
+
+
+def test_edit_opens_the_agent_form_over_the_floor(page):
+    page.locator('.who[data-id="agent-iris-a103"]').click()
+    before = page.url
+    page.locator("#side-agent a.edit-agent").click()
+    frame = page.locator("#agent-editor iframe")
+    assert frame.count() == 1
+    assert frame.get_attribute("src") == "/tasks/agents?edit=agent-iris-a103&bare=1"
+    assert page.url == before
+    # The form says it is done; the office takes the frame away.
+    child = [f for f in page.frames if "bare=1" in f.url][0]
+    child.evaluate("() => parent.postMessage({type: 'aiui-agent-form-done'}, parent.location.origin)")
+    page.wait_for_selector("#agent-editor", state="detached")
+
+
+def test_only_the_form_frame_can_close_it(page):
+    page.locator('.who[data-id="agent-iris-a103"]').click()
+    page.locator("#side-agent a.edit-agent").click()
+    page.evaluate("() => window.postMessage({type: 'aiui-agent-form-done'}, location.origin)")
+    page.wait_for_timeout(200)
+    assert page.locator("#agent-editor").count() == 1

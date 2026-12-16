@@ -1426,6 +1426,52 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
       }).join("") + '</div>';
   }
 
+  //: The websites an agent looks after (2026-12-16, "add the webhook also in
+  //: here, what website they manage and what they scraped"). Read from the
+  //: person's website chatbots; everything shown is theirs, and the webhook
+  //: sits folded because it is a secret.
+  function siteSection(m) {
+    var mine = (S.SITEBOTS || []).filter(function (b) { return b.agent_id === m.id; });
+    var give = "/tasks/static/site-chatbots.html?agent=" + encodeURIComponent(m.id);
+    var head = '<p class="section-title" style="margin-top:18px">Website</p>';
+    if (!mine.length) {
+      return head + '<p class="empty">' + esc(m.name || "This agent") +
+        ' looks after no website. <a class="site-give" target="_blank" rel="noopener" href="' +
+        esc(give) + '">Give it one</a></p>';
+    }
+    return head + mine.map(function (b) {
+      var base = window.location.origin;
+      var embed = '<script src="' + base + '/tasks/static/sitebot.js" data-key="' +
+        b.public_key + '" async></script>';
+      var hook = base + "/api/tasks/sitebot/hook/" + b.hook_key;
+      var pages = b.pages || [];
+      return '<div class="site-card">' +
+        '<div class="site-top"><a class="site-url" target="_blank" rel="noopener" href="' +
+          esc(b.site_url) + '">' + esc(b.name) + '</a>' +
+          '<span class="site-state' + (b.enabled ? ' on' : '') + '">' +
+          (b.enabled ? "On the site" : "Preview only") + '</span></div>' +
+        '<p class="empty" style="margin:4px 0 0">' + esc(b.site_url) + ' &middot; answered today ' +
+          esc(String(b.answers_today || 0)) + ' of ' + esc(String(b.daily_cap)) + '</p>' +
+        '<details class="site-more"><summary>Read from ' + pages.length + ' page(s)' +
+          (b.read_at ? ', ' + esc(ago(b.read_at)) : '') + '</summary><ul>' +
+          pages.map(function (u) { return '<li>' + esc(u) + '</li>'; }).join("") +
+          '</ul></details>' +
+        '<details class="site-more"><summary>What it knows</summary>' +
+          '<pre class="site-pre">' + esc(b.facts || "") + '</pre></details>' +
+        '<details class="site-more"><summary>Embed line and webhook</summary>' +
+          '<p class="empty">Before &lt;/body&gt; on the site:</p>' +
+          '<pre class="site-pre">' + esc(embed) + '</pre>' +
+          '<button class="site-copy" type="button" data-copy="' + esc(embed) + '">Copy line</button>' +
+          '<p class="empty" style="margin-top:8px">Webhook, keep it secret. POST {"message": "..."}:</p>' +
+          '<pre class="site-pre">' + esc(hook) + '</pre>' +
+          '<button class="site-copy" type="button" data-copy="' + esc(hook) + '">Copy webhook</button>' +
+        '</details>' +
+        '<a class="site-manage" target="_blank" rel="noopener" href="/tasks/static/site-chatbots.html">' +
+          'Change it on Website chatbots</a>' +
+        '</div>';
+    }).join("");
+  }
+
   //: Whether the agent card is folded to its header row. Per browser, and
   //: guarded like every other localStorage read here.
   var FOLD_KEY = "aiuiOfficeCardFolded";
@@ -1513,6 +1559,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
         }).join("") +
       '</div>' +
       canDo(m) +
+      siteSection(m) +
       '<p class="section-title" style="margin-top:18px">Recent activity</p>' + recent +
       '<p class="section-title" style="margin-top:18px">Tools it can reach</p>' +
       '<div class="tags">' +
@@ -1984,6 +2031,11 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     if (ev.data && ev.data.aiuiFrameVisible === true) catchUp();
   });
 
+  //: Never fails the floor: no chatbots, or a failed read, is an empty list.
+  async function loadSitebots() {
+    try { S.SITEBOTS = (await getJson("/api/tasks/sitebots")).bots || []; }
+    catch (e) { S.SITEBOTS = []; }
+  }
   async function loadStats() {
     try { S.STATS = (await getJson("/api/tasks/agents/stats")).stats || {}; }
     catch (e) { console.warn("[office] stats unavailable", e); }
@@ -2506,6 +2558,15 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     var a = ev.target.closest("a[href]");
     if (!a) return;
     if ((a.getAttribute("href") || "").charAt(0) === "#") return;
+    // Edit, here: the agent form opens over the floor rather than sending
+    // the person to the AI Agents page (2026-12-16; in the shell it went
+    // there and opened nobody's form). Docked in the agents page, that page
+    // opens its own form, as before.
+    if (a.classList.contains("edit-agent") && !HOSTED) {
+      ev.preventDefault();
+      openEditor(a.getAttribute("data-id") || "");
+      return;
+    }
     var path = PANE_OF[a.pathname];
     if (!path) return;
     var ask = "";
@@ -2560,8 +2621,49 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     }
   });
 
+  //: The agents page's own form, framed over the office with only the form
+  //: showing (agents.html ?edit=<id>&bare=1). One form for an agent, wherever
+  //: it is edited, so the two can never disagree about a field.
+  function openEditor(id) {
+    if (!/^[A-Za-z0-9_-]{1,120}$/.test(id) || document.getElementById("agent-editor")) return;
+    var wrap = document.createElement("div");
+    wrap.id = "agent-editor"; wrap.className = "agent-editor";
+    var wait = document.createElement("p");
+    wait.className = "agent-editor-wait"; wait.textContent = "Opening the form...";
+    var frame = document.createElement("iframe");
+    frame.title = "Edit agent";
+    frame.src = "/tasks/agents?edit=" + encodeURIComponent(id) + "&bare=1";
+    wrap.appendChild(wait); wrap.appendChild(frame);
+    document.body.appendChild(wrap);
+  }
+  window.addEventListener("message", async function (ev) {
+    if (ev.origin !== window.location.origin) return;
+    var wrap = document.getElementById("agent-editor");
+    var frame = wrap && wrap.querySelector("iframe");
+    if (!frame || ev.source !== frame.contentWindow) return;
+    if (!ev.data || ev.data.type !== "aiui-agent-form-done") return;
+    if (ev.data.missing) {
+      wrap.querySelector(".agent-editor-wait").textContent =
+        "Only your own agents can be edited.";
+      frame.remove();
+      setTimeout(function () { wrap.remove(); }, 2500);
+      return;
+    }
+    wrap.remove();
+    // Read back what was saved, so the card shows the agent as it is now.
+    try { await loadAgents(); } catch (e) { console.warn("[office] could not reload agents", e); }
+    draw();
+  });
+
   document.getElementById("side").addEventListener("click", function (ev) {
     if (ev.target.closest("#side-shut")) { S.SELECTED = null; draw(); return; }
+    var cp = ev.target.closest(".site-copy");
+    if (cp) {
+      var done = function () { cp.textContent = "Copied"; };
+      try { navigator.clipboard.writeText(cp.getAttribute("data-copy") || "").then(done, function () {}); }
+      catch (e) { /* no clipboard: the text is right there to select */ }
+      return;
+    }
     if (ev.target.closest("#side-fold")) { setSideFolded(!sideFolded()); drawSide(); drawZoom(true); return; }
     var sw = ev.target.closest(".swatch");
     if (!sw || !S.SELECTED) return;
@@ -2670,7 +2772,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     _reloading = true;
     try {
       await loadAgents();
-      await loadActivity();
+      await Promise.all([loadActivity(), loadSitebots()]);
       draw();
     } catch (e) {
       console.warn("[office] could not refresh on return", e);
@@ -2702,7 +2804,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
       console.warn("[office] could not list agents", e);
       return;
     }
-    await Promise.all([loadActivity(), loadStats(), loadSkills(), loadTodo()]);
+    await Promise.all([loadActivity(), loadStats(), loadSkills(), loadTodo(), loadSitebots()]);
     // A remembered window for an agent that is gone is dropped now the
     // roster is known.
     pruneDock();

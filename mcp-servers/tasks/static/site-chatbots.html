@@ -33,9 +33,16 @@
     button.main:hover { background: var(--paper); }
     button:disabled { background: var(--hover); color: var(--muted); border-color: var(--border); cursor: not-allowed; }
     button.danger { color: var(--danger); }
-    input, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-2);
+    input, textarea, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-2);
       border-radius: 8px; padding: 8px 12px; min-width: 0; width: 100%; }
     textarea { resize: vertical; font-size: 13px; }
+    input[type="color"] { height: 38px; padding: 3px; cursor: pointer; }
+    select { min-height: 38px; cursor: pointer; }
+    select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    details.pages { margin-top: 8px; font-size: 13px; }
+    details.pages summary { cursor: pointer; color: var(--muted); }
+    details.pages ul { margin: 6px 0 0 18px; }
+    details.pages li { overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
     label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 4px; }
     .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 40px; }
     .sub { color: var(--muted); font-size: 13px; }
@@ -87,6 +94,7 @@
           <p class="sub">It answers only from this. Fix anything wrong, add anything missing, then save.</p>
           <label for="facts">Facts</label>
           <textarea id="facts" rows="16" maxlength="12000"></textarea>
+          <details class="pages" id="pages-box" hidden><summary id="pages-sum"></summary><ul id="pages"></ul></details>
           <label for="greeting">First message</label>
           <input id="greeting" type="text" maxlength="200">
           <div class="two">
@@ -97,6 +105,8 @@
           <input id="domains" type="text">
           <label for="cap">Answers per day</label>
           <input id="cap" type="number" min="1" max="1000">
+          <label for="agent">Looked after by</label>
+          <select id="agent"><option value="">No agent</option></select>
           <div class="bar">
             <button class="main" id="save" type="button">Save</button>
             <button id="reread" type="button">Read my site again</button>
@@ -117,7 +127,7 @@
     </section>
   </main>
 
-  <script src="/tasks/static/sitebot.js?v=1"></script>
+  <script src="/tasks/static/sitebot.js?v=2"></script>
   <script>
     (function () {
       "use strict";
@@ -195,8 +205,36 @@
           } });
       }
 
+      // The agents a chatbot can be given to: the person's own. ?agent=<id>
+      // (the office's "Give it one") picks that agent for a new chatbot.
+      var agents = [], forAgent = new URLSearchParams(location.search).get("agent") || "";
+      var rh = { Accept: "application/json" };
+      try { var rt = localStorage.getItem("token"); if (rt) rh.Authorization = "Bearer " + rt; } catch (e) { /* cookie */ }
+      fetch("/api/tasks/agents/roster", { headers: rh, credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : { agents: [] }; })
+        .then(function (d) { agents = d.agents || []; if (now) fillAgents(now.agent_id); }, function () {});
+      function fillAgents(chosen) {
+        var sel = $("agent"); sel.length = 1;
+        agents.forEach(function (a) {
+          var o = document.createElement("option"); o.value = a.id;
+          o.textContent = a.name + (a.role ? ", " + a.role : ""); sel.appendChild(o);
+        });
+        sel.value = chosen || "";
+      }
+      // Fresh pages from "Read my site again", saved with the facts they made.
+      var freshPages = null;
+      function showPages(pages, when) {
+        var box = $("pages-box"), ul = $("pages"); ul.textContent = "";
+        box.hidden = !(pages && pages.length);
+        $("pages-sum").textContent = "Read from " + (pages || []).length + " page(s)" +
+          (when ? ", " + new Date(when).toLocaleDateString() : "");
+        (pages || []).forEach(function (u) { var li = document.createElement("li"); li.textContent = u; ul.appendChild(li); });
+      }
+
       function show(b) {
-        now = b;
+        now = b; freshPages = null;
+        fillAgents(b.agent_id);
+        showPages(b.pages, b.read_at);
         $("list").hidden = true; $("one").hidden = false;
         $("title").textContent = b.name;
         $("site").textContent = b.site_url;
@@ -219,7 +257,7 @@
         var url = $("url").value.trim(); if (!url) return;
         $("go").disabled = true;
         tell("say", "Reading your site and writing its facts. This takes up to a minute.");
-        call("POST", "", { url: url }).then(function (b) {
+        call("POST", "", { url: url, agent_id: forAgent }).then(function (b) {
           $("go").disabled = false; $("url").value = ""; tell("say", "");
           show(b);
           tell("say2", "Read " + (b.pages_read || 1) + " page(s). Check the facts, then try it in the preview.");
@@ -227,9 +265,11 @@
       });
       $("back").addEventListener("click", list);
       $("save").addEventListener("click", function () {
-        patch({ facts: $("facts").value, greeting: $("greeting").value, name: $("name").value,
+        var changes = { facts: $("facts").value, greeting: $("greeting").value, name: $("name").value,
                 colour: $("colour").value, domains: $("domains").value.split(","),
-                daily_cap: $("cap").value }, "Saved. The preview uses the new facts.");
+                daily_cap: $("cap").value, agent_id: $("agent").value };
+        if (freshPages) changes.pages = freshPages;
+        patch(changes, "Saved. The preview uses the new facts.");
       });
       $("reread").addEventListener("click", function () {
         var b = $("reread"); b.disabled = true;
@@ -237,6 +277,7 @@
         call("POST", "/" + now.id + "/reread").then(function (d) {
           b.disabled = false;
           $("facts").value = d.facts;
+          freshPages = d.pages || []; showPages(freshPages, Date.now());
           tell("say2", "New facts from " + d.pages_read + " page(s) are in the box. Nothing is saved until you press Save.");
         }, function (e) { b.disabled = false; tell("say2", e.message, true); });
       });

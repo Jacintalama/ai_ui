@@ -2190,3 +2190,49 @@ def test_a_hook_is_added_with_its_secret_once_tested_paused_and_deleted(page):
     page.locator('[data-hook-id="h1"] [data-hook-delete]').click()
     page.locator('[data-hook-id="h1"]').wait_for(state="detached")
     assert "No hooks yet" in page.locator("#hooks-list").inner_text()
+
+
+# --- the form alone, over the office (2026-12-16) ---------------------------
+# The office frames this page as ?edit=<id>&bare=1 and shows only the form,
+# so an agent is edited without leaving the floor.
+
+def _frame(page, query):
+    page.evaluate("""(q) => {
+        window.__done = [];
+        window.addEventListener('message', (e) => window.__done.push(e.data));
+        const f = document.createElement('iframe');
+        f.id = 'bare'; f.style.cssText = 'width:1200px;height:900px';
+        f.src = '/agents.html?' + q;
+        document.body.appendChild(f);
+    }""", query)
+    page.wait_for_function("() => document.getElementById('bare').contentWindow.__aiuiAgents"
+                           " && document.getElementById('bare').contentWindow.__aiuiAgents.ready")
+    return [f for f in page.frames if "bare=1" in f.url][0]
+
+
+def test_edit_in_the_address_opens_that_agents_form(page):
+    page.goto(page.url.split("?")[0] + "?edit=agent-mine-a1b2")
+    page.wait_for_selector("#agent-form", state="visible")
+    assert page.locator("#agent-name").input_value() == "Researcher"
+
+
+def test_bare_shows_only_the_form_and_says_when_it_closes(page):
+    child = _frame(page, "edit=agent-mine-a1b2&bare=1")
+    child.wait_for_selector("#agent-form", state="visible")
+    assert child.evaluate("() => document.documentElement.classList.contains('aiui-bare')")
+    assert child.evaluate("() => getComputedStyle(document.getElementById('my-agents')).visibility") == "hidden"
+    assert child.evaluate("() => getComputedStyle(document.getElementById('agent-name')).visibility") == "visible"
+    child.locator("#agent-cancel").click()
+    page.wait_for_function("() => window.__done.some(d => d && d.type === 'aiui-agent-form-done')")
+
+
+def test_bare_never_opens_someone_elses_agent(page):
+    child = _frame(page, "edit=agent-shared-c3d4&bare=1")
+    page.wait_for_function("() => window.__done.some(d => d && d.type === 'aiui-agent-form-done' && d.missing)")
+    assert child.locator("#agent-overlay").is_hidden()
+
+
+def test_bare_on_its_own_is_the_ordinary_page(page):
+    page.goto(page.url.split("?")[0] + "?bare=1")
+    page.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
+    assert not page.evaluate("() => document.documentElement.classList.contains('aiui-bare')")
