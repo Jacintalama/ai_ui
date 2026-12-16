@@ -340,12 +340,12 @@ async def test_old_chats_go_and_leads_stay(monkeypatch):
 
 def test_the_tables_cascade_from_the_chatbot_and_rerun_safely():
     here = pathlib.Path(__file__).parents[1] / "migrations"
-    sql = (here / "086_site_chatbot_leads.sql").read_text(encoding="utf8")
+    sql = (here / "090_site_chatbot_leads.sql").read_text(encoding="utf8")
     assert sql.count("REFERENCES tasks.site_chatbot (id) ON DELETE CASCADE") == 3
     assert "REFERENCES tasks.site_chatbot_chat (id) ON DELETE SET NULL" in sql
     assert "CREATE TABLE IF NOT EXISTS" in sql and "ADD COLUMN IF NOT EXISTS" in sql
     assert "CREATE TABLE tasks" not in sql
-    assert (here / "rollbacks" / "086_site_chatbot_leads.down.sql").exists()
+    assert (here / "rollbacks" / "090_site_chatbot_leads.down.sql").exists()
 
 
 # ---------------------------------------------------------------- the routes

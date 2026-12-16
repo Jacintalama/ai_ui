@@ -82,7 +82,7 @@ phase 3 (look options, the main chat tool, a menu entry, the weekly re-read,
 agents reading leads).
 
 ## Deliverables
-- [x] Migration 086 (`site_chatbot_chat`, `site_chatbot_lead`,
+- [x] Migration 090 (`site_chatbot_chat`, `site_chatbot_lead`,
       `site_chatbot_day`, two switches on `site_chatbot`), rollback.
 - [x] `site_leads.py`, the routes, the bubble's form, the owner page's
       Leads and Chats tabs, `sitebot.lead` in `events_out`, the sweep.
