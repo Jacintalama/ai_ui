@@ -28,6 +28,12 @@ async def test_knowledge_scene_quotes_text_from_the_actual_request(client):
     assert json.loads(r.json()["choices"][0]["message"]["content"])["parts"] == [
         {"kind": "quote", "ref": "S1", "quote": "Unpredictable test phrase."}]
 
+async def test_general_scene_keeps_the_dev_agents_plain_answer(client):
+    packet = {"request": "hello", "unverified_draft": "Ada here. You said: hello", "evidence": {}}
+    r = await client.post("/v1/chat/completions", json=_body(json.dumps(packet)))
+    assert json.loads(r.json()["choices"][0]["message"]["content"])["parts"] == [
+        {"kind": "general", "text": packet["unverified_draft"]}]
+
 async def test_tool_scene_calls_the_first_offered_tool(client):
     tools = [{"type": "function", "function": {"name": "search_drive", "parameters": {}}}]
     r = await client.post("/v1/chat/completions", json=_body("scene:tool find it", tools=tools))

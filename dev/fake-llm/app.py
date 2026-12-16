@@ -143,19 +143,20 @@ async def chat_completions(request: Request):
     lowered = said.lower()
     # The integration test supplies a fresh phrase. Mirror only passages the
     # production search returned so a missing or stale source fails the test.
-    if "scene:knowledge" in lowered and said.lstrip().startswith("{"):
+    if said.lstrip().startswith("{"):
         try:
             packet = json.loads(said)
         except ValueError:
             packet = {}
         if isinstance(packet, dict) and isinstance(packet.get("evidence"), dict):
-            sources = ((ref, row) for ref, row in packet["evidence"].items() if ref.startswith("S"))
-            rows = sorted(sources,
-                          key=lambda pair: pair[1].get("kind") != "correction")
-            part = {"kind": "missing", "topic": "the badge phrase"}
-            if rows:
-                ref, row = rows[0]
-                part = {"kind": "quote", "ref": ref, "quote": row["excerpt"]}
+            part = {"kind": "general", "text": packet.get("unverified_draft", "")}
+            if "scene:knowledge" in str(packet.get("request", "")).lower():
+                sources = ((ref, row) for ref, row in packet["evidence"].items() if ref.startswith("S"))
+                rows = sorted(sources, key=lambda pair: pair[1].get("kind") != "correction")
+                part = {"kind": "missing", "topic": "the badge phrase"}
+                if rows:
+                    ref, row = rows[0]
+                    part = {"kind": "quote", "ref": ref, "quote": row["excerpt"]}
             msg = {"role": "assistant", "content": json.dumps({"parts": [part]})}
             return _sse(msg, "stop") if body.get("stream") else JSONResponse(_completion(msg, "stop"))
 
