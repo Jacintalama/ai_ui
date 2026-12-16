@@ -38,7 +38,8 @@
       <p id="scope" hidden></p>
       <p id="question" hidden></p>
       <label>Title<input id="title" required></label>
-      <label id="file-label">Document<input id="file" type="file" accept=".txt,.md,.pdf,.docx"></label>
+      <label id="file-label">Document<input id="file" type="file" accept=".txt,.md,.markdown,.pdf,.docx" aria-describedby="formats"></label>
+      <small id="formats">PDF with selectable text, Word (.docx), Markdown, or plain text. Maximum 8 MiB.</small>
       <label id="text-label">Source text<textarea id="content"></textarea></label>
       <p id="error" role="alert"></p>
       <div class="actions">
@@ -56,9 +57,10 @@
   const base = "/api/tasks/agents/" + encodeURIComponent(agent || "") + "/knowledge";
   const $ = id => document.getElementById(id);
   const dialog = document.querySelector("dialog");
-  let source, kind, selection = 0;
+  let source, kind, creationKey, selection = 0;
   async function request(path, method = "GET", data) {
     const headers = {};
+    if (method === "POST") headers["Idempotency-Key"] = creationKey;
     const token = localStorage.getItem("token");
     if (token) headers.Authorization = "Bearer " + token;
     if (data && !(data instanceof FormData)) {
@@ -98,11 +100,13 @@
   }
   function edit(type, item = null) {
     ++selection; kind = type; source = item;
+    creationKey = item ? null : crypto.randomUUID();
     $("editor").reset(); $("error").textContent = "";
     $("editor-title").textContent = item ? "Edit source" : type === "file" ? "Upload document" : "Add note";
     $("title").value = item?.title || "";
     $("content").value = item?.text || "";
     $("file-label").hidden = type !== "file";
+    $("formats").hidden = type !== "file";
     $("file").required = type === "file" && !item;
     $("text-label").hidden = type === "file" && !item;
     $("content").readOnly = type === "file";

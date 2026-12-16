@@ -1717,6 +1717,34 @@ def test_knowledge_editor_preserves_unsaved_note_on_version_conflict(page):
     assert attempts == [{"title": "Hours", "text": "Tuesday", "version": 1}]
 
 
+def test_retrying_an_unsaved_knowledge_note_reuses_its_creation_key(page):
+    url = "**/api/tasks/agents/" + MINE + "/knowledge"
+    page.route("**/tasks/static/agent-knowledge.html*",
+               lambda r: r.fulfill(path=str(STATIC / "agent-knowledge.html"), content_type="text/html"))
+    keys = []
+
+    def knowledge(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"sources": []})
+            return
+        keys.append(route.request.headers.get("idempotency-key"))
+        if len(keys) == 1:
+            route.abort()
+        else:
+            route.fulfill(json={"source": {"id": "saved"}})
+
+    page.route(url, knowledge)
+    page.locator('#my-agents [data-agent-id="' + MINE + '"]').get_by_role("link", name="Knowledge").click()
+    page.get_by_role("button", name="Add note").click()
+    page.get_by_label("Title").fill("Hours")
+    page.get_by_label("Source text").fill("Monday")
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.locator("#error:not(:empty)").wait_for()
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.get_by_text("Source saved.").wait_for()
+    assert keys[0] and keys == [keys[0], keys[0]]
+
+
 def _memory_counts(page, counts):
     """Re-answer the counts poll, then make the page ask again."""
     page.route("**/api/tasks/agents/memory",
