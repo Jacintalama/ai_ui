@@ -9,12 +9,22 @@ The owner, signed in:
                                              domains, daily_cap, enabled, agent_id
     POST   /api/tasks/sitebots/{id}/reread   fresh facts from the site, not saved
     POST   /api/tasks/sitebots/{id}/ask      the preview, on or off
+    POST   /api/tasks/sitebots/{id}/lead/try the preview's form: checked, never kept
     DELETE /api/tasks/sitebots/{id}
+    GET    /api/tasks/sitebots/{id}/chats             kept visitor chats, newest first
+    GET    /api/tasks/sitebots/{id}/chats/{cid}       one, every turn
+    DELETE /api/tasks/sitebots/{id}/chats[/{cid}]     all of them, or one
+    GET    /api/tasks/sitebots/{id}/leads[?new=1]     what visitors left in the form
+    GET    /api/tasks/sitebots/{id}/leads.csv         the same, for a spreadsheet
+    PATCH  /api/tasks/sitebots/{id}/leads/{lid}       {status: new|done}
+    DELETE /api/tasks/sitebots/{id}/leads/{lid}
+    GET    /api/tasks/sitebots/{id}/activity          30 days in numbers, what it was unsure of
 
 A visitor, from the owner's site (public; the key only names the chatbot):
-    GET     /api/tasks/sitebot/{key}/config  name, greeting, colour
-    POST    /api/tasks/sitebot/{key}/ask     {messages}
-    OPTIONS the same two, for the browser's cross-site check
+    GET     /api/tasks/sitebot/{key}/config  name, greeting, colour, leads, notice
+    POST    /api/tasks/sitebot/{key}/ask     {messages, chat?, page?}
+    POST    /api/tasks/sitebot/{key}/lead    {name, email?, phone?, message?, chat?, page?}
+    OPTIONS the same three, for the browser's cross-site check
 
 Another server (public; the hook key IS the secret):
     POST    /api/tasks/sitebot/hook/{hook_key}  {message} or {messages}
@@ -30,6 +40,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import site_chatbot as bots
+import site_leads
 from auth import CurrentUser, current_user
 
 router = APIRouter()
@@ -43,6 +54,24 @@ class MakeBody(BaseModel):
 
 class AskBody(BaseModel):
     messages: list = Field(default_factory=list, max_length=60)
+    #: The bubble's random id for this browser tab, so its turns are kept as one chat.
+    chat: str = Field("", max_length=80)
+    page: str = Field("", max_length=2000)
+
+
+class LeadBody(BaseModel):
+    name: str = Field("", max_length=400)
+    email: str = Field("", max_length=600)
+    phone: str = Field("", max_length=200)
+    message: str = Field("", max_length=4000)
+    chat: str = Field("", max_length=80)
+    page: str = Field("", max_length=2000)
+    #: Hidden in the form: people leave it empty, scripts fill it.
+    company_site: str = Field("", max_length=400)
+
+
+class LeadMark(BaseModel):
+    status: str = Field(..., max_length=10)
 
 
 class HookBody(BaseModel):
@@ -106,7 +135,22 @@ async def preview(bid: str, body: AskBody, user: CurrentUser = Depends(current_u
     if not bot:
         raise HTTPException(status_code=404, detail="That chatbot was not found.")
     bot["user_email"] = user.email
-    return {"answer": await bots.answer(bot, body.messages)}
+    return await bots.reply(bot, body.messages)
+
+
+@router.post("/sitebots/{bid}/lead/try")
+async def preview_lead(bid: str, body: LeadBody, user: CurrentUser = Depends(current_user)):
+    """The preview's form: checked as a visitor's would be, kept nowhere and
+    sent to nobody, so the owner can try it without making a lead."""
+    bot = await bots.get(user.email, bid)
+    if not bot:
+        raise HTTPException(status_code=404, detail="That chatbot was not found.")
+    try:
+        lead = site_leads.clean_lead(body.model_dump())
+    except site_leads.Invalid as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"thanks": site_leads.thanks(bot["name"], lead["name"]) +
+            " (Preview: nothing was kept.)"}
 
 
 @router.delete("/sitebots/{bid}")
@@ -114,6 +158,87 @@ async def remove(bid: str, user: CurrentUser = Depends(current_user)):
     if not await bots.delete(user.email, bid):
         raise HTTPException(status_code=404, detail="That chatbot was not found.")
     return {"deleted": bid}
+
+
+# --- what visitors left, for the owner ---------------------------------------------
+
+async def _mine(email: str, bid: str) -> dict:
+    bot = await bots.get(email, bid)
+    if not bot:
+        raise HTTPException(status_code=404, detail="That chatbot was not found.")
+    return bot
+
+
+@router.get("/sitebots/{bid}/chats")
+async def list_chats(bid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    return {"chats": await site_leads.chats(user.email, bid), "kept_days": site_leads.CHAT_DAYS}
+
+
+@router.get("/sitebots/{bid}/chats/{cid}")
+async def one_chat(bid: str, cid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    got = await site_leads.chat(user.email, bid, cid)
+    if not got:
+        raise HTTPException(status_code=404, detail="That chat was not found. Chats are kept "
+                            f"{site_leads.CHAT_DAYS} days.")
+    return got
+
+
+@router.delete("/sitebots/{bid}/chats")
+async def remove_chats(bid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    return {"deleted": await site_leads.delete_chats(user.email, bid)}
+
+
+@router.delete("/sitebots/{bid}/chats/{cid}")
+async def remove_chat(bid: str, cid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    if not await site_leads.delete_chats(user.email, bid, cid):
+        raise HTTPException(status_code=404, detail="That chat was not found.")
+    return {"deleted": 1}
+
+
+def _lead_shown(lead: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in lead.items()}
+
+
+@router.get("/sitebots/{bid}/leads")
+async def list_leads(bid: str, new: int = 0, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    return {"leads": [_lead_shown(x) for x in await site_leads.leads(user.email, bid, bool(new))]}
+
+
+@router.get("/sitebots/{bid}/leads.csv")
+async def leads_csv(bid: str, user: CurrentUser = Depends(current_user)):
+    bot = await _mine(user.email, bid)
+    stem = "".join(c if c.isalnum() else "-" for c in bot["name"].lower()).strip("-")[:40] or "chatbot"
+    return Response(site_leads.leads_csv(await site_leads.leads(user.email, bid)),
+                    media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{stem}-leads.csv"',
+                             "Cache-Control": "no-store"})
+
+
+@router.patch("/sitebots/{bid}/leads/{lid}")
+async def mark_lead(bid: str, lid: str, body: LeadMark, user: CurrentUser = Depends(current_user)):
+    if body.status not in ("new", "done"):
+        raise HTTPException(status_code=400, detail="A lead is new or done.")
+    if not await site_leads.mark_lead(user.email, bid, lid, body.status):
+        raise HTTPException(status_code=404, detail="That lead was not found.")
+    return {"id": lid, "status": body.status}
+
+
+@router.delete("/sitebots/{bid}/leads/{lid}")
+async def remove_lead(bid: str, lid: str, user: CurrentUser = Depends(current_user)):
+    if not await site_leads.delete_lead(user.email, bid, lid):
+        raise HTTPException(status_code=404, detail="That lead was not found.")
+    return {"deleted": lid}
+
+
+@router.get("/sitebots/{bid}/activity")
+async def activity(bid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    return await site_leads.activity(user.email, bid)
 
 
 # --- a visitor ---------------------------------------------------------------------
@@ -138,6 +263,7 @@ async def _for_visitor(key: str, request: Request) -> tuple[dict | None, str]:
 
 @router.options("/sitebot/{key}/config")
 @router.options("/sitebot/{key}/ask")
+@router.options("/sitebot/{key}/lead")
 async def preflight(key: str, request: Request):
     bot, origin = await _for_visitor(key, request)
     if not bot:
@@ -151,7 +277,16 @@ async def config(key: str, request: Request):
     if not bot:
         return JSONResponse(_GONE, status_code=404)
     return JSONResponse({"name": bot["name"], "greeting": bot["greeting"],
-                         "colour": bot["colour"]}, headers=_cors(origin))
+                         "colour": bot["colour"], "leads": bool(bot.get("collect_leads", True)),
+                         "notice": notice(bot)}, headers=_cors(origin))
+
+
+def notice(bot: dict) -> str:
+    """The line under the visitor's box, so they are told before they type
+    anything of their own. Empty when nothing of the chat is kept."""
+    if bot.get("keep_chats", True):
+        return f"This chat is shared with {bot['name']}."
+    return ""
 
 
 @router.post("/sitebot/{key}/ask")
@@ -159,8 +294,21 @@ async def ask(key: str, body: AskBody, request: Request):
     bot, origin = await _for_visitor(key, request)
     if not bot:
         return JSONResponse(_GONE, status_code=404)
-    return JSONResponse({"answer": await bots.answer(bot, body.messages)},
-                        headers=_cors(origin))
+    page = site_leads.clean_page(body.page, bot["domains"])
+    got = await bots.reply(bot, body.messages, site_leads.visitor_key(body.chat), page)
+    return JSONResponse(got, headers=_cors(origin))
+
+
+@router.post("/sitebot/{key}/lead")
+async def lead(key: str, body: LeadBody, request: Request):
+    bot, origin = await _for_visitor(key, request)
+    if not bot:
+        return JSONResponse(_GONE, status_code=404)
+    try:
+        said = await site_leads.take_lead(bot, body.model_dump())
+    except site_leads.Invalid as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400, headers=_cors(origin))
+    return JSONResponse({"thanks": said}, headers=_cors(origin))
 
 
 @router.post("/sitebot/hook/{hook_key}")

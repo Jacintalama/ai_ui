@@ -532,6 +532,23 @@ and `page.with_edits` puts it into the next change.
 Design: `docs/superpowers/specs/2026-12-08-creations-design.md` and
 `2026-12-08-creations-gallery-design.md`.
 
+### Website chatbots (2026-12-15)
+A chatbot on a person's own site, answering only from facts read off that
+site (`site_chatbot.py`, `site_reader.py`, `routes_site_chatbot.py`, the
+bubble `static/sitebot.js`, the owner page `static/site-chatbots.html`,
+migrations 085 and 086). **A visitor is a stranger**: one model call, no
+`tool_ids`, no agent, nothing of the owner's; the embed answers only when the
+browser's Origin is one of the chatbot's domains; 200 answers a day.
+Phase 2 (`site_leads.py`, design
+`docs/superpowers/specs/2026-12-15-website-chatbot-leads-design.md`) keeps
+visitors' chats 30 days and takes leads through a form in the bubble. **The
+form, never the model, takes contact details**: the model only marks a reply
+`[unsure]` or `[contact]` (cut before anyone sees it) to offer the form.
+Every owner query joins `site_chatbot` on `user_email`; a lead's Discord line
+carries no details (a thread can be read by others), the `sitebot.lead` event
+does (the hook is the owner's own URL). A lead stays until the owner deletes
+it; `sweep_loop` deletes chats past 30 days hourly.
+
 ### Automation: run an agent from outside (2026-10-27)
 `POST /api/tasks/agents/run` with `Authorization: Bearer iok_...` runs one of
 the key owner's agents on a message and returns the answer
