@@ -1,5 +1,6 @@
 """Feedback through the same chat and authenticated endpoints as the agent panel."""
 import asyncio
+import os
 import re
 from uuid import uuid4
 from unittest.mock import AsyncMock
@@ -32,6 +33,7 @@ def test_old_replies_have_distinct_ids_and_pending_questions_have_none():
     assert ids[0] not in agent_chat_render.thread(msgs, chat_id="different")
 
 
+@pytest.mark.skipif(os.getenv('AIUI_SKIP_DB') == '1', reason='PostgreSQL tier disabled')
 @pytest.mark.asyncio
 async def test_feedback_saved_reply_and_atomic_correction(db_session_nondestructive, monkeypatch):
     s = db_session_nondestructive
@@ -75,9 +77,16 @@ async def test_feedback_saved_reply_and_atomic_correction(db_session_nondestruct
             assert not await agent_knowledge.search(email, other_agent, "mileage")
             assert not await agent_knowledge.search("other@example.com", agent, "mileage")
             patch = {"expected_version": 2, "correction": ""}
-            assert (await client.post(url, json=patch)).json()["version"] == 0
+            assert (await client.post(url, json=patch)).json()["version"] == 3
+            assert (await client.post(url, json=patch)).json()["version"] == 3
+            assert (await client.get(url)).json()["correction"] == ""
+            assert (await client.post(url, json=create)).status_code == 409
             assert not await agent_knowledge.search(email, agent, "mileage")
-            assert (await client.post(url, json=create)).json()["version"] == 1
+            create_again = dict(create, expected_version=3)
+            assert (await client.post(url, json=create_again)).json()["version"] == 4
+            assert (await client.post(url, json=create)).status_code == 409
+            assert (await client.post(url, json=edit)).status_code == 409
+            assert (await client.post(url, json=patch)).status_code == 409
             await client.post(path + "/clear", data={"agent": agent})
             assert (await client.post(url, json={"rating": "helpful"})).status_code == 404
             hits = await agent_knowledge.search(email, agent, "mileage")
@@ -88,6 +97,7 @@ async def test_feedback_saved_reply_and_atomic_correction(db_session_nondestruct
         await s.commit()
 
 
+@pytest.mark.skipif(os.getenv('AIUI_SKIP_DB') == '1', reason='PostgreSQL tier disabled')
 @pytest.mark.asyncio
 async def test_legacy_binding_comes_from_saved_chat_and_current_owner(db_session_nondestructive, monkeypatch):
     email = "legacy-" + uuid4().hex + "@example.com"

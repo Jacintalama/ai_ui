@@ -55,17 +55,23 @@ async def _feedback(email, chat_id, reply_id, change=None):
             "WHERE user_email=:email AND agent_id=:agent AND chat_id=:chat AND reply_id=:reply"
         ), keys)).scalar_one_or_none()
         source = await agent_knowledge.get_correction(db, email, agent, reply_id)
+        version = source["version"] if source else await agent_knowledge.correction_version(
+            db, email, agent, reply_id)
         if change and change.correction is not None:
             correction = change.correction.strip()
             scope = change.scope.strip() or question[:240]
             # An identical retry is acknowledged even if its version has since
             # advanced by one because the first submission already committed.
-            identical = (source and source["text"] == correction and source["scope"] == scope)
-            if not identical and (source or correction):
+            identical = (source["text"] == correction and source["scope"] == scope
+                         if source else not correction)
+            retry = identical and change.expected_version in {version, version - 1}
+            if not retry:
                 try:
                     source = await agent_knowledge.set_correction(
                         db, email, agent, reply_id, question, scope, correction,
                         expected_version=change.expected_version)
+                    version = source["version"] if source else await agent_knowledge.correction_version(
+                        db, email, agent, reply_id)
                 except agent_knowledge.StaleSource as exc:
                     raise HTTPException(409, "Correction changed. Reopen feedback to load it.") from exc
                 except ValueError as exc:
@@ -73,7 +79,7 @@ async def _feedback(email, chat_id, reply_id, change=None):
         return {"rating": rating, "question": question,
                 "scope": source["scope"] if source else question[:240],
                 "correction": source["text"] if source else "",
-                "version": source["version"] if source else 0}
+                "version": version}
 
 
 @router.get(_URL, include_in_schema=False)

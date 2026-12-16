@@ -350,7 +350,7 @@ def test_feedback_on_an_individual_rendered_reply(page):
             else:
                 assert data["expected_version"] == state["version"]
                 state.update(correction=data["correction"], scope=data["scope"])
-                state["version"] = state["version"] + 1 if data["correction"] else 0
+                state["version"] += 1
         route.fulfill(json=state)
 
     page.route("**/tasks/agents/chat/c1/replies/r1/feedback", feedback)

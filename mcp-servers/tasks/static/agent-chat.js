@@ -55,7 +55,7 @@
         panel.dataset.version = String(result.version);
         panel.querySelector('[name="scope"]').value = result.scope;
         panel.querySelector('[name="correction"]').value = result.correction;
-        panel.querySelector("[data-retract]").hidden = !result.version;
+        panel.querySelector("[data-retract]").hidden = !result.correction;
       }
       status.textContent = change ? "Saved." : "";
       fields.disabled = false;
