@@ -10,6 +10,9 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_CHARS = 120_000
 META = "id::text AS id,title,kind,version,scope,question,updated_at"
 OWNER = "user_email=:email AND agent_id=:agent"
+# Publishing requires nonempty text. A correction with its content cleared
+# preserves only the reply identity and the revision needed to reject stale writes.
+PUBLISHED = "text <> ''"
 
 
 class MissingSource(Exception):
@@ -69,13 +72,15 @@ def passages(body):
 
 
 async def list_sources(s, email, agent):
-    rows = await s.execute(text(f"SELECT {META} FROM tasks.agent_knowledge_source WHERE {OWNER} "
+    rows = await s.execute(text(f"SELECT {META} FROM tasks.agent_knowledge_source WHERE {OWNER} AND {PUBLISHED} "
                                 "ORDER BY updated_at DESC,id"), {"email": email, "agent": agent})
     return [dict(row) for row in rows.mappings()]
 
 
-async def source(s, email, agent, source_id, lock=False):
+async def source(s, email, agent, source_id, lock=False, include_withdrawn=False):
     query = f"SELECT {META},text FROM tasks.agent_knowledge_source WHERE {OWNER} AND id=:id"
+    if not include_withdrawn:
+        query += f" AND {PUBLISHED}"
     row = (await s.execute(text(query + (" FOR UPDATE" if lock else "")),
                            {"email": email, "agent": agent, "id": source_id})).mappings().first()
     if not row:
@@ -89,7 +94,7 @@ async def publish(s, email, agent, title, body, kind, source_id=None, version=No
     params = dict(email=email, agent=agent, title=clean(title, 200, "Title"), body=body,
                   kind=kind, id=source_id, scope=scope, question=question, reply_id=reply_id)
     if source_id:
-        current = await source(s, email, agent, source_id, lock=True)
+        current = await source(s, email, agent, source_id, lock=True, include_withdrawn=reply_id is not None)
         if current["version"] != version:
             raise StaleSource()
         if current["kind"] != kind:
@@ -116,15 +121,31 @@ async def remove(s, email, agent, source_id, version):
     current = await source(s, email, agent, source_id, lock=True)
     if current["version"] != version:
         raise StaleSource()
-    await s.execute(text(f"DELETE FROM tasks.agent_knowledge_source WHERE {OWNER} AND id=:id"),
-                    {"email": email, "agent": agent, "id": source_id})
+    params = {"email": email, "agent": agent, "id": source_id}
+    if current["kind"] == "correction":
+        await s.execute(text(f"""UPDATE tasks.agent_knowledge_source
+            SET text='',title='',scope='',question='',version=version+1,updated_at=now()
+            WHERE {OWNER} AND id=:id"""), params)
+        await s.execute(text("DELETE FROM tasks.agent_knowledge_passage WHERE source_id=:id"), params)
+    else:
+        await s.execute(text(f"DELETE FROM tasks.agent_knowledge_source WHERE {OWNER} AND id=:id"), params)
+
+
+async def _correction_row(s, email, agent_id, reply_id, lock=False):
+    query = f"SELECT {META},text FROM tasks.agent_knowledge_source WHERE {OWNER} AND reply_id=:reply"
+    row = (await s.execute(text(query + (" FOR UPDATE" if lock else "")),
+        {"email": email, "agent": agent_id, "reply": str(reply_id)})).mappings().first()
+    return dict(row) if row else None
 
 
 async def get_correction(s, email, agent_id, reply_id):
-    row = (await s.execute(text(f"""SELECT {META},text FROM tasks.agent_knowledge_source
-        WHERE {OWNER} AND reply_id=:reply"""),
-        {"email": email, "agent": agent_id, "reply": str(reply_id)})).mappings().first()
-    return dict(row) if row else None
+    row = await _correction_row(s, email, agent_id, reply_id)
+    return row if row and row["text"] else None
+
+
+async def correction_version(s, email, agent_id, reply_id):
+    row = await _correction_row(s, email, agent_id, reply_id)
+    return row["version"] if row else 0
 
 
 async def set_correction(s, email, agent_id, reply_id, question, scope, correction,
@@ -133,12 +154,12 @@ async def set_correction(s, email, agent_id, reply_id, question, scope, correcti
     # through the rating and passage writes in the caller's transaction.
     await s.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
                     {"key": f"knowledge/{email}/{agent_id}/{reply_id}"})
-    prior = await get_correction(s, email, agent_id, reply_id)
+    prior = await _correction_row(s, email, agent_id, reply_id, lock=True)
     version = prior["version"] if prior else 0
     if expected_version is not None and expected_version != version:
         raise StaleSource()
     if not correction.strip():
-        if prior:
+        if prior and prior["text"]:
             await remove(s, email, agent_id, prior["id"], version)
         return None
     scope = clean(scope or question[:200], 500, "Correction scope")
@@ -168,6 +189,8 @@ async def search(email, agent_id, question, recent_subject=""):
             hits AS (
                 SELECT s.id::text AS id,s.version,s.title,s.scope,s.question,s.kind,
                        s.updated_at,p.ordinal,p.excerpt,
+                       s.kind='correction' AND (to_tsvector('english',s.scope) @@ q
+                           OR to_tsvector('english',s.scope) @@ recent) AS scoped_correction,
                        ts_rank(p.terms,q)*3 + ts_rank(p.terms,recent) AS relevance
                 FROM tasks.agent_knowledge_source s JOIN tasks.agent_knowledge_passage p
                   ON p.source_id=s.id CROSS JOIN query
@@ -176,9 +199,13 @@ async def search(email, agent_id, question, recent_subject=""):
             ), ranked AS (
                 SELECT *,row_number() OVER (PARTITION BY id ORDER BY relevance DESC,ordinal) AS n
                 FROM hits
+            ), candidates AS (
+                SELECT *,row_number() OVER (PARTITION BY scoped_correction
+                    ORDER BY n,relevance DESC,updated_at DESC,id,ordinal) AS position
+                FROM ranked WHERE n<=3
             )
             SELECT id,version,title,scope,question,kind,updated_at,'Passage ' || ordinal AS location,excerpt
-            FROM ranked WHERE n<=3 ORDER BY relevance DESC,updated_at DESC,id,ordinal LIMIT 10
+            FROM candidates ORDER BY (scoped_correction AND position<=2) DESC,
+                                     relevance DESC,updated_at DESC,id,ordinal LIMIT 10
         """), dict(email=email.strip().lower(), agent=agent_id, q=_terms(question), subject=_terms(recent_subject)))
         return [dict(row) for row in rows.mappings()]
-

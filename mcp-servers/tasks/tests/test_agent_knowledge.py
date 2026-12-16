@@ -113,6 +113,34 @@ async def test_correction_replaces_retracts_and_respects_expected_version(librar
     async with session() as s, s.begin():
         await agent_knowledge.set_correction(s, *args, "", expected_version=2)
     assert await agent_knowledge.search(owner, "writer", "mileage") == []
+    async with session() as s, s.begin():
+        assert await agent_knowledge.get_correction(s, *args[:3]) is None
+        assert await agent_knowledge.correction_version(s, *args[:3]) == 3
+    with pytest.raises(agent_knowledge.StaleSource):
+        async with session() as s, s.begin():
+            await agent_knowledge.set_correction(s, *args, "75 cents.", expected_version=0)
+    async with session() as s, s.begin():
+        current = await agent_knowledge.set_correction(s, *args, "95 cents.", expected_version=3)
+    assert current["version"] == 4
+    client, _ = library
+    url = URL + "/" + current["id"]
+    # The Knowledge editor and feedback form use the same version check.
+    async def edit_feedback():
+        try:
+            async with session() as s, s.begin():
+                await agent_knowledge.set_correction(s, *args, "one euro", expected_version=4)
+            return 200
+        except agent_knowledge.StaleSource:
+            return 409
+    edited, status = await asyncio.gather(
+        client.put(url, json={"title": "Travel", "text": "one franc", "version": 4}),
+        edit_feedback())
+    assert sorted([edited.status_code, status]) == [200, 409]
+    assert (await client.delete(url + "?version=5")).is_success
+    assert (await client.get(url)).status_code == 404
+    assert (await client.get(URL)).json() == {"sources": []}
+    async with session() as s, s.begin():
+        assert await agent_knowledge.correction_version(s, *args[:3]) == 6
 
 
 @requires_db
@@ -134,3 +162,19 @@ async def test_conflicting_sources_and_concurrent_edits(library):
     hits = await agent_knowledge.search(owner, "writer", "Leave days?")
     assert {(h["version"], h["excerpt"]) for h in hits} == {(2, winner), (1, "Leave is 8 days.")}
 
+
+@requires_db
+async def test_many_handbooks_do_not_hide_applicable_correction(library):
+    import agent_knowledge
+    from db import session
+
+    _, owner = library
+    async with session() as s, s.begin():
+        for i in range(12):
+            await agent_knowledge.publish(s, owner, "writer", f"Mileage rate per mile reimbursement {i}",
+                                          "Mileage reimbursement rate per mile is 43 cents.", "note")
+        await agent_knowledge.set_correction(s, owner, "writer", "reply", "What is our mileage rate?",
+                                             "Mileage", "Use 63 cents.", expected_version=0)
+    hits = await agent_knowledge.search(owner, "writer", "What is our mileage reimbursement rate per mile?")
+    assert any(h["kind"] == "correction" and h["excerpt"] == "Use 63 cents." for h in hits)
+    assert any(h["kind"] == "note" for h in hits)

@@ -103,4 +103,3 @@ async def delete(agent_id: str, source_id: UUID, version: int = Query(..., ge=1)
     async with transaction() as db:
         await knowledge.remove(db, email, agent_id, source_id, version)
         return {"deleted": True}
-
