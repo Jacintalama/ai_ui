@@ -47,7 +47,6 @@ ENTRIES = [
     ("data-aiui-channels", "Channels", None),
     ("data-aiui-graph", "Graph", None),
     ("data-aiui-agents", "AI Agents", None),
-    ("data-aiui-site-chatbots", "Website Chatbots", None),
 ]
 
 
@@ -267,3 +266,10 @@ def test_clicking_sidebar_chrome_does_not_close_the_pane(page):
     assert page.locator(OPEN_PANE).count() == 1, (
         "clicking the sidebar container closed the pane; a stray chrome click "
         "must not discard a running preview")
+
+
+def test_website_chatbots_is_not_a_sidebar_row(page):
+    """Owner, 2026-12-16: "why you added website chatbots in here? i want it
+    inside the agents". It is reached from each agent's card; the address
+    /website-chatbots still opens it."""
+    assert page.locator("[data-aiui-site-chatbots]").count() == 0
