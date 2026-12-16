@@ -1644,7 +1644,7 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
     agent_id = str(pending.get("agent_id") or "")
     name = _name_for(agent_id, agents) or "Agent"
     if pending.get("job_step_id"):
-        held = await _job_step_still_held(email, pending)
+        held = await _job_step_still_held(email, pending, s.chat_id)
         if held is None:
             # Could not tell. Not a licence to run the tool, and no reason
             # to throw the question away: it stays, buttons and all.
@@ -1669,6 +1669,7 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
     # labelled with it. All empty for an ordinary question, which then takes
     # exactly the path it always took.
     job_step_id = str(pending.get("job_step_id") or "")
+    job_generation = s.generation
     job_carry = ({k: pending[k] for k in _JOB_PENDING_KEYS if k in pending}
                  if job_step_id else {})
     job_fields = _job_fields(pending) if job_step_id else {}
@@ -1690,7 +1691,10 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
     try:
         saved = pending.get("evidence_request")
         audience = contextlib.nullcontext()
-        if isinstance(saved, dict) and not job_step_id and any(a.get("id") == agent_id for a in agents):
+        owns_agent = any(a.get("id") == agent_id for a in agents)
+        if job_step_id and isinstance(saved, dict) and not owns_agent:
+            raise ValueError("The assigned agent is no longer in the owner's roster.")
+        if isinstance(saved, dict) and owns_agent:
             audience = agent_evidence.panel_turn(email, agent_id, saved["question"],
                                                  saved["prior"], saved["receipts"])
         with audience:
@@ -1714,6 +1718,10 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
         return render.note(
             "That could not be completed, so it is no longer waiting for "
             "an answer.")
+    if job_step_id and s.generation != job_generation:
+        # New chat stopped the job while its approved operation was in flight.
+        await _carry_job_on(job_step_id, None, pending)
+        return render.note("This conversation was cleared while the approved step was running.")
     answer = out.get("answer") or ""
 
     raw_pending = out.get("pending")
@@ -1746,7 +1754,7 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
     if job_step_id:
         # After the save, so the answer is in the row before the job moves
         # on and the worker posts into this same conversation.
-        await _carry_job_on(job_step_id, out, pending)
+        await _carry_job_on(job_step_id, out if saved or not out.get("private_sources") else None, pending)
     return html
 
 
@@ -1759,7 +1767,7 @@ _JOB_PENDING_KEYS = ("job_step_id", "job_id", "job_step", "job_of")
 JOB_STOPPED = "That job was stopped, so this was not run."
 
 
-async def _job_step_still_held(email: str, pending: dict) -> bool | None:
+async def _job_step_still_held(email: str, pending: dict, chat_id: str | None) -> bool | None:
     """Whether a job step's question may still be answered: its job is this
     person's, still waiting on them, and this step still the one held.
     None when the job could not be read."""
@@ -1773,8 +1781,13 @@ async def _job_step_still_held(email: str, pending: dict) -> bool | None:
         return None
     if not job or job.get("status") != "needs_you":
         return False
-    return any(str(st.get("id")) == step_id and st.get("status") == "running"
-               for st in job.get("steps") or [])
+    step = next((st for st in job.get("steps") or [] if str(st.get("id")) == step_id), None)
+    if not step or step.get("status") != "running":
+        return False
+    if pending.get("evidence_request") is not None:
+        return bool(job.get("owner_team_chat") and job.get("chat_id") == chat_id
+                    and step.get("agent_id") == pending.get("agent_id"))
+    return True
 
 
 async def drop_job_questions(email: str, job_id: str) -> int:

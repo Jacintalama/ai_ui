@@ -14,6 +14,7 @@ of this file would change what they return; the fixture below clears this
 file's own leftovers first, matched on the jobtest- prefix.
 """
 import asyncio
+import json
 import uuid
 
 import pytest
@@ -87,6 +88,56 @@ async def test_for_owner_hides_another_persons_job(clean):
     job_id = await _proposed(email)
     assert (await js.for_owner(job_id, email))["id"] == job_id
     assert await js.for_owner(job_id, _who()) is None
+
+
+async def test_knowledge_requires_a_persisted_team_chat_owned_by_job_owner(clean):
+    owner = _who()
+    other = _who()
+    chat_id = str(uuid.uuid4())
+    job_id = await _proposed(owner, chat_id)
+    assert not (await js.get(job_id))["owner_team_chat"]
+    try:
+        async with session() as db, db.begin():
+            await db.execute(sql_text("INSERT INTO tasks.agent_chats(id,user_email) "
+                                      "VALUES(:id,:email)"), {"id": chat_id, "email": other})
+        assert not (await js.get(job_id))["owner_team_chat"]
+        async with session() as db, db.begin():
+            await db.execute(sql_text("UPDATE tasks.agent_chats SET user_email=:owner, agent_id='mia' "
+                                      "WHERE id=:id"), {"owner": owner, "id": chat_id})
+        assert not (await js.get(job_id))["owner_team_chat"]
+        history = [{"role": "user", "content": "Leave the draft unpublished"},
+                   {"role": "assistant", "content": "Another agent's private answer"},
+                   {"role": "user", "content": "prepare the weekly summary"},
+                   {"role": "job", "job_id": job_id},
+                   {"role": "user", "content": "Later request"}]
+        async with session() as db, db.begin():
+            await db.execute(sql_text("UPDATE tasks.agent_chats SET agent_id=NULL, "
+                                      "messages=CAST(:msgs AS jsonb) WHERE id=:id"),
+                             {"id": chat_id, "msgs": json.dumps(history)})
+        job = await js.for_owner(job_id, owner)
+        assert job["owner_team_chat"]
+        assert await js.earlier_requests(job) == ["Leave the draft unpublished"]
+        assert await js.start(job_id, owner)
+        step = await js.claim_next_step()
+        reply = {"role": "assistant", "reply_id": "one-reply", "content": "Owner-only value"}
+        assert await js.finish_private_step(job, step, reply, "See private reply")
+        assert not await js.finish_private_step(job, step, reply, "See private reply")
+        async with session() as db, db.begin():
+            published = (await db.execute(sql_text("SELECT messages FROM tasks.agent_chats "
+                                                   "WHERE id=:id"), {"id": chat_id})).scalar_one()
+            assert published.count(reply) == 1 and published[-1] == history[-1]
+            await db.execute(sql_text("UPDATE tasks.agent_chats SET messages='[]' WHERE id=:id"),
+                             {"id": chat_id})
+        reread = await js.get(job_id)
+        assert not reread["owner_team_chat"]
+        assert reread["steps"][0]["result"] == "See private reply"
+        next_step = await js.claim_next_step()
+        with pytest.raises(js.MissingJobChat):
+            await js.finish_private_step(job, next_step, reply, "See private reply")
+        assert (await js.get(job_id))["steps"][1]["status"] == "running"
+    finally:
+        async with session() as db, db.begin():
+            await db.execute(sql_text("DELETE FROM tasks.agent_chats WHERE id=:id"), {"id": chat_id})
 
 
 async def test_start_only_from_proposed_and_only_by_the_owner(clean):

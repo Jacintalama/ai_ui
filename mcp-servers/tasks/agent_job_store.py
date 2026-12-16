@@ -16,6 +16,7 @@ ones that are not, claim_next_step, recover_after_restart and sweep_stuck,
 are the worker's, and look across everyone because the worker serves
 everyone.
 """
+import json
 import logging
 import uuid
 
@@ -24,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 
 from agent_activity import SOURCE_JOB, STEP_FAILED, STEP_OK
 from db import session
+import agent_attach
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +85,23 @@ def _cap(result: str | None) -> str | None:
     return result[:RESULT_MAX_CHARS]
 
 
+async def earlier_requests(job: dict) -> list[str]:
+    """Owner instructions up to the plan card, excluding its request and later chat."""
+    async with session() as s:
+        rows = (await s.execute(sql_text("""
+            WITH timeline AS (
+                SELECT entry, n FROM tasks.agent_chats c,
+                    jsonb_array_elements(c.messages) WITH ORDINALITY AS m(entry, n)
+                WHERE c.id=:chat AND c.user_email=:email AND c.agent_id IS NULL
+            )
+            SELECT left(entry->>'content', 1200)
+            FROM timeline WHERE entry->>'role'='user' AND n < (
+                SELECT min(n) FROM timeline WHERE entry->>'role'='job' AND entry->>'job_id'=:job
+            ) ORDER BY n DESC LIMIT 4 OFFSET 1
+        """), {"chat": job["chat_id"], "email": job["user_email"], "job": job["id"]})).scalars().all()
+    return [agent_attach.split(value)[0][:1000] for value in reversed(rows) if value]
+
+
 async def create_proposed(user_email: str, chat_id: str | None,
                           lead_agent_id: str, request: str,
                           steps: list[dict]) -> str:
@@ -121,7 +140,11 @@ async def _read(s, job_id: str, user_email: str | None) -> dict | None:
         where += " AND user_email = :email"
         params["email"] = user_email
     row = (await s.execute(
-        sql_text("SELECT %s FROM tasks.agent_job WHERE %s"
+        sql_text("SELECT %s, EXISTS (SELECT 1 FROM tasks.agent_chats c "
+                 "WHERE c.id = j.chat_id AND c.user_email = j.user_email "
+                 "AND c.agent_id IS NULL AND c.messages @> jsonb_build_array("
+                 "jsonb_build_object('role', 'job', 'job_id', j.id))) AS owner_team_chat "
+                 "FROM tasks.agent_job j WHERE %s"
                  % (_JOB_COLUMNS, where)), params)).mappings().first()
     if row is None:
         return None
@@ -322,6 +345,45 @@ async def finish_step(step_id: str, status: str, result: str | None = None,
         closed = res.first() is not None
         await s.commit()
     return closed
+
+
+def place_message(messages: list[dict], message: dict) -> None:
+    # A user message at the tail is still waiting for its stream to start.
+    at = len(messages)
+    while at and messages[at - 1].get("role") == "user":
+        at -= 1
+    messages.insert(at, message)
+
+
+class MissingJobChat(Exception):
+    pass
+
+
+async def finish_private_step(job: dict, step: dict, message: dict, shared_result: str) -> bool:
+    """Publish the private reply and advance the running step in one transaction."""
+    async with session() as db, db.begin():
+        keys = {"job": job["id"], "step": step["id"], "agent": step["agent_id"],
+                "email": job["user_email"], "chat": job["chat_id"]}
+        row = (await db.execute(sql_text("""
+            SELECT c.messages FROM tasks.agent_job j JOIN tasks.agent_chats c
+              ON c.user_email=j.user_email AND c.id=j.chat_id AND c.agent_id IS NULL
+            WHERE j.id=:job AND j.user_email=:email AND c.id=:chat AND c.messages @>
+              jsonb_build_array(jsonb_build_object('role','job','job_id',j.id)) FOR UPDATE OF c
+        """), keys)).first()
+        if row is None:
+            raise MissingJobChat()
+        closed = (await db.execute(sql_text("""
+            UPDATE tasks.agent_job_step SET status='done', result=:result
+            WHERE id=:step AND job_id=:job AND agent_id=:agent AND status='running' RETURNING id
+        """), dict(keys, result=shared_result))).first()
+        if closed is None:
+            return False
+        messages = list(row[0])
+        place_message(messages, message)
+        await db.execute(sql_text("UPDATE tasks.agent_chats SET messages=CAST(:messages AS jsonb), "
+                                  "updated_at=now() WHERE id=:chat AND user_email=:email"),
+                         dict(keys, messages=json.dumps(messages)))
+        return True
 
 
 async def requeue_step(step_id: str) -> None:
