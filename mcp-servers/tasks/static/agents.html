@@ -2092,6 +2092,15 @@
         return;   // decoration, like memory: no line rather than a wrong one
       }
       document.querySelectorAll("[data-site-for]").forEach(paintSite);
+      // The office opens Edit straight from the address (?edit=), before this
+      // list has arrived, so an agent on a website read "Not on a website
+      // yet" (seen live, 2026-12-17). Draw it again now, unless an address
+      // is already being typed.
+      var typed = document.getElementById("form-site-url");
+      if (editingId && !document.getElementById("form-site").hidden
+          && !(typed && typed.value.trim())) {
+        paintFormSite(editingId);
+      }
     }
     function siteEmbed(b) {
       return '<script src="' + location.origin + '/tasks/static/sitebot.js" data-key="'
