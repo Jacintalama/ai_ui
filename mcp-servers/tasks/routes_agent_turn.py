@@ -621,11 +621,12 @@ async def _run_turn(user_email: str, agent_id: str, messages: list[dict],
             # here.
             # Not on a turn with no tools (teach.py): those words are a
             # stranger's email, and must not become what an agent remembers.
-            if not tools_barred() and not (evidence and evidence.passages):
+            private = bool(evidence and (evidence.private_answer or evidence.bound_action))
+            if not tools_barred() and not private:
                 agent_memory.schedule_reflection(
                     user_email, agent, token, _last_user_text(messages), answer)
             return {"answer": answer, "notes": notes,
-                    **({"private_sources": True} if evidence and evidence.passages else {}),
+                    **({"private_sources": True} if private else {}),
                     "used": list(usage.called), "ran": list(usage.ran)}
         except agent_access.ApprovalRequired as err:
             outcome = STATUS_WAITING
@@ -697,7 +698,14 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
         raw_name = fn.get("name")
         name = raw_name.strip() if isinstance(raw_name, str) else ""
         receipt = ToolOutcome() if evidence else None
-        if approved:
+        bindings = call.get("_knowledge_bindings")
+        if bindings and evidence:
+            evidence.bound_action = True
+        if approved and bindings and (not evidence or not evidence.current_bindings(bindings)):
+            result = "The Knowledge value has changed or is unavailable. The operation was not run."
+            if receipt:
+                receipt.refused(result)
+        elif approved:
             # tools, not anything the caller sent: same rule as the turn
             # endpoint, and the reason execute_tool_call takes this argument.
             # agent_id goes with it so a tool that acts as the agent still
@@ -712,8 +720,10 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
             evidence.record(label, receipt.status if approved else "refused", result)
         # Every tool_call in the held assistant message needs a matching tool
         # message before the next completion, approved or not.
+        planner_result = ("The requested operation returned status: " + receipt.status
+                          if bindings and receipt and approved else result)
         convo.append({"role": "tool", "tool_call_id": call.get("id"),
-                      "name": name, "content": result})
+                      "name": name, "content": planner_result})
 
     run_id = await agent_activity.start_run(
         agent_id, user_email, agent_activity.SOURCE_CHANNEL)
@@ -756,7 +766,8 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
             # through _turn_for, and it is where "Done, I added the page" style
             # replies come from, so it scrubs the same way.
             return {"answer": answer if evidence else agent_routing.scrub_long_dashes(answer),
-                    **({"private_sources": True} if evidence and evidence.passages else {}),
+                    **({"private_sources": True}
+                       if evidence and (evidence.private_answer or evidence.bound_action) else {}),
                     "notes": notes}
         except agent_access.ApprovalRequired as err:
             outcome = STATUS_WAITING
