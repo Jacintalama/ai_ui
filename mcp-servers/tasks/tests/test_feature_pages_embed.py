@@ -43,6 +43,7 @@ EMBEDDED = {
     # is about the agents, and the address bar should say so. The rescue
     # matches the whole pathname, so a second segment costs it nothing.
     "Agent Office": ("/tasks/office", "/ai-agents/office"),
+    "Website Chatbots": ("/tasks/static/site-chatbots.html", "/website-chatbots"),
     "Graph": ("/tasks/graph", "/graph"),
 }
 
