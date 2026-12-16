@@ -149,7 +149,8 @@ async def chat_completions(request: Request):
         except ValueError:
             packet = {}
         if isinstance(packet, dict) and isinstance(packet.get("evidence"), dict):
-            rows = sorted(packet["evidence"].items(),
+            sources = ((ref, row) for ref, row in packet["evidence"].items() if ref.startswith("S"))
+            rows = sorted(sources,
                           key=lambda pair: pair[1].get("kind") != "correction")
             part = {"kind": "missing", "topic": "the badge phrase"}
             if rows:

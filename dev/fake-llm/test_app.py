@@ -22,7 +22,8 @@ async def test_a_plain_answer_names_the_agent(client):
 
 async def test_knowledge_scene_quotes_text_from_the_actual_request(client):
     payload = {"request": "scene:knowledge What is the badge phrase?",
-               "evidence": {"S1": {"kind": "file", "excerpt": "Unpredictable test phrase."}}}
+               "evidence": {"U1": {"excerpt": "What is the badge phrase?"},
+                            "S1": {"kind": "file", "excerpt": "Unpredictable test phrase."}}}
     r = await client.post("/v1/chat/completions", json=_body(json.dumps(payload)))
     assert json.loads(r.json()["choices"][0]["message"]["content"])["parts"] == [
         {"kind": "quote", "ref": "S1", "quote": "Unpredictable test phrase."}]
