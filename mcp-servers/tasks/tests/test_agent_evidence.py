@@ -164,3 +164,30 @@ def test_conflict_identifies_both_source_versions():
         {"kind": "conflict"}]}))
     assert all(s in answer for s in ("sources disagree", "39 cents", "45 cents",
                                       "Finance memo", "Travel handbook", "v1", "v3"))
+
+
+def test_authenticated_panel_loads_only_the_speaking_agents_sources(monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_agent_chat_round import _app, _hdr
+    import agent_knowledge
+
+    async def lookup(email, agent_id, question, recent_subject):
+        return [dict(SOURCE, title=agent_id, excerpt=agent_id + " private phrase")]
+
+    async def answer(email, agent, messages, names, **kwargs):
+        assert "private phrase" not in str(messages)
+        assert not evidence.in_panel("visitor", agent["id"])
+        turn = await evidence.for_turn(email, agent["id"])
+        quote = turn.passages[0]["excerpt"]
+        return {"answer": turn.render(json.dumps({"kind": "quote", "ref": "S1", "quote": quote})),
+                "private_sources": True}
+
+    search = AsyncMock(side_effect=lookup)
+    monkeypatch.setattr(agent_knowledge, "search", search)
+    app, _, _ = _app(monkeypatch, turn=answer)
+    client = TestClient(app)
+    for question in ("hi team", "everyone answer: Which phrase?"):
+        client.post("/tasks/agents/chat/send", data={"message": question}, headers=_hdr()).raise_for_status()
+        body = client.get("/tasks/agents/chat/stream", headers=_hdr()).raise_for_status().text
+        assert all(name + " private phrase" in body for name in ("agent-a", "agent-m"))
+    assert [args.args[1] for args in search.await_args_list] == ["agent-a", "agent-m"] * 2
