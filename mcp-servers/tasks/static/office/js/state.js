@@ -20,6 +20,7 @@ export const S = {
   //: The person's website chatbots; an agent's card shows the ones it looks
   //: after (agent_id).
   SITEBOTS: [],
+  SITE_ACTIONS: {},
   //: Whose card the side panel is showing.
   SELECTED: null,
   //: Recent handoffs, which is the only thing a talk line may be drawn from.

@@ -118,6 +118,11 @@
     .turn.user { align-self: flex-end; background: var(--hover); border: 1px solid var(--border-2); }
     .turn.assistant { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); }
     .turn small { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .act-form { display: grid; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-top: 12px; }
+    .act-form h2 { margin: 0 0 4px; font-size: 15px; }
+    .act-form textarea { font-family: inherit; }
+    .card .kind { font-size: 12px; color: var(--muted); }
+    .card code { font-size: 12px; overflow-wrap: anywhere; }
     @media (max-width: 900px) { .edit, .split { grid-template-columns: 1fr; } .wrap { padding: 20px; }
                                  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   </style>
@@ -141,6 +146,7 @@
       <p class="sub" id="site"></p>
       <div class="tabs" role="tablist" aria-label="This chatbot">
         <button type="button" role="tab" id="t-setup" aria-controls="p-setup" aria-selected="true">Setup</button>
+        <button type="button" role="tab" id="t-actions" aria-controls="p-actions" aria-selected="false" tabindex="-1">Actions</button>
         <button type="button" role="tab" id="t-leads" aria-controls="p-leads" aria-selected="false" tabindex="-1">Leads <span class="badge" id="newcount" hidden></span></button>
         <button type="button" role="tab" id="t-chats" aria-controls="p-chats" aria-selected="false" tabindex="-1">Chats</button>
       </div>
@@ -164,6 +170,8 @@
           <input id="cap" type="number" min="1" max="1000">
           <label for="agent">Looked after by</label>
           <select id="agent"><option value="">No agent</option></select>
+          <label class="check"><input id="asAgent" type="checkbox">
+            <span>Answer as this agent<span class="sub">Uses the agent's name and instructions. Visitors can only use the actions you set up under Actions, never the agent's connected apps.</span></span></label>
           <label class="check"><input id="leadsOn" type="checkbox">
             <span>Let visitors leave their details<span class="sub">A small form in the chat for a name and an email or phone. It is offered when the chatbot is not sure or a visitor asks to be contacted.</span></span></label>
           <label class="check"><input id="keepOn" type="checkbox">
@@ -185,6 +193,33 @@
           </div>
         </div>
       </div>
+      </div>
+
+      <div role="tabpanel" id="p-actions" aria-labelledby="t-actions" hidden>
+        <p class="sub">What the chatbot can do for a visitor. It picks an action when a question matches its "Use it when" line. A list shows your rows exactly as you typed them.</p>
+        <div class="cards" id="actions"></div>
+        <form class="act-form" id="act-form" novalidate>
+          <h2 id="act-title">Add an action</h2>
+          <label for="act-kind">What it does</label>
+          <select id="act-kind">
+            <option value="list">Show a list (services, prices, hours)</option>
+            <option value="lead">Take a lead (name, email or phone)</option>
+            <option value="webhook">Send the visitor's details to my webhook</option>
+          </select>
+          <label for="act-name">Name the visitor sees</label>
+          <input id="act-name" type="text" maxlength="60" placeholder="Our services">
+          <label for="act-when">Use it when</label>
+          <input id="act-when" type="text" maxlength="300" placeholder="the visitor asks what we offer or what it costs">
+          <div id="act-rows-box"><label for="act-rows">The list, one row per line</label>
+            <textarea id="act-rows" rows="6" placeholder="Wedding cakes from $300&#10;Birthday cakes from $60"></textarea></div>
+          <div id="act-url-box" hidden><label for="act-url">Your webhook address (https)</label>
+            <input id="act-url" type="url" maxlength="500" placeholder="https://"></div>
+          <div class="bar">
+            <button class="main" id="act-save" type="submit">Add action</button>
+            <button id="act-cancel" type="button" hidden>Cancel</button>
+          </div>
+          <p class="say" id="say4" role="status"></p>
+        </form>
       </div>
 
       <div role="tabpanel" id="p-leads" aria-labelledby="t-leads" hidden>
@@ -234,7 +269,7 @@
     </section>
   </main>
 
-  <script src="/tasks/static/sitebot.js?v=3"></script>
+  <script src="/tasks/static/sitebot.js?v=4"></script>
   <script>
     (function () {
       "use strict";
@@ -332,6 +367,9 @@
           },
           lead: function (data) {
             return call("POST", "/" + b.id + "/lead/try", data);
+          },
+          act: function (aid, data) {
+            return call("POST", "/" + b.id + "/actions/" + encodeURIComponent(aid) + "/try", data);
           } });
       }
 
@@ -362,7 +400,7 @@
       }
 
       function show(b) {
-        now = b; freshPages = null;
+        now = b; freshPages = null; resetAction(); tell("say4", "");
         fillAgents(b.agent_id);
         showPages(b.pages, b.read_at);
         $("list").hidden = true; $("one").hidden = false;
@@ -372,6 +410,7 @@
         $("colour").value = b.colour; $("domains").value = (b.domains || []).join(", ");
         $("cap").value = b.daily_cap;
         $("leadsOn").checked = !!b.collect_leads; $("keepOn").checked = !!b.keep_chats;
+        $("asAgent").checked = b.as_agent !== false;
         $("on").hidden = b.enabled;
         counted(b.new_leads || 0);
         tell("say2", "");
@@ -386,7 +425,7 @@
       }
 
       // --- tabs
-      var TABS = ["setup", "leads", "chats"];
+      var TABS = ["setup", "actions", "leads", "chats"];
       function pick(name) {
         tab = name;
         TABS.forEach(function (t) {
@@ -395,6 +434,7 @@
           $("t-" + t).tabIndex = on ? 0 : -1;
           $("p-" + t).hidden = !on;
         });
+        if (name === "actions") loadActions();
         if (name === "leads") loadLeads();
         if (name === "chats") loadChats();
       }
@@ -406,6 +446,101 @@
           var next = TABS[(i + d + TABS.length) % TABS.length];
           pick(next); $("t-" + next).focus();
         });
+      });
+
+      // --- actions (site_actions.py)
+      var KIND = { list: "Shows a list", lead: "Takes a lead", webhook: "Sends to your webhook" };
+      var editing = null;
+      function loadActions() {
+        if (!now) return;
+        var id = now.id;
+        call("GET", "/" + id + "/actions").then(function (d) {
+          if (now && now.id === id) drawActions(d.actions || []);
+        }, function (e) { tell("say4", e.message, true); });
+      }
+      function drawActions(rows) {
+        var box = $("actions"); box.textContent = "";
+        if (!rows.length) {
+          box.appendChild(node("div", "empty", "No actions yet. Add one below, like a list of your services."));
+          return;
+        }
+        rows.forEach(function (a) {
+          var c = node("div", "card" + (a.enabled ? "" : " done"));
+          var top = node("div", "top");
+          top.appendChild(node("span", "who", a.name));
+          top.appendChild(node("span", "kind", KIND[a.kind] + (a.enabled ? "" : ", off")));
+          c.appendChild(top);
+          if (a.use_when) c.appendChild(node("div", "meta", "Used when: " + a.use_when));
+          if (a.kind === "list") {
+            var n = (a.rows || "").split("\n").filter(Boolean).length;
+            c.appendChild(node("div", "meta", n + (n === 1 ? " row" : " rows")));
+          }
+          if (a.kind === "webhook") {
+            c.appendChild(node("div", "meta", "Sends to " + a.url + ", " + (a.sent_today || 0) + " today"));
+            var sec = node("div", "meta", "Each POST is signed: X-IO-Signature is sha256= HMAC of the body with ");
+            sec.appendChild(node("code", "", a.secret));
+            c.appendChild(sec);
+          }
+          var bar = node("div", "bar");
+          var ed = node("button", "", "Edit"); ed.type = "button";
+          ed.addEventListener("click", function () { editAction(a); });
+          var sw = node("button", "", a.enabled ? "Switch off" : "Switch on"); sw.type = "button";
+          sw.addEventListener("click", function () {
+            call("PATCH", "/" + now.id + "/actions/" + a.id, { enabled: !a.enabled })
+              .then(loadActions, function (e) { tell("say4", e.message, true); });
+          });
+          var del = node("button", "danger", "Delete"); del.type = "button";
+          del.addEventListener("click", function () {
+            if (!confirm("Delete the action " + a.name + "?")) return;
+            call("DELETE", "/" + now.id + "/actions/" + a.id)
+              .then(loadActions, function (e) { tell("say4", e.message, true); });
+          });
+          bar.appendChild(ed); bar.appendChild(sw); bar.appendChild(del);
+          c.appendChild(bar);
+          box.appendChild(c);
+        });
+      }
+      function kindShown() {
+        var k = $("act-kind").value;
+        $("act-rows-box").hidden = k !== "list";
+        $("act-url-box").hidden = k !== "webhook";
+      }
+      $("act-kind").addEventListener("change", kindShown);
+      function resetAction() {
+        editing = null;
+        $("act-title").textContent = "Add an action";
+        $("act-save").textContent = "Add action";
+        $("act-cancel").hidden = true;
+        $("act-kind").disabled = false;
+        ["act-name", "act-when", "act-rows", "act-url"].forEach(function (i) { $(i).value = ""; });
+        kindShown();
+      }
+      function editAction(a) {
+        editing = a;
+        $("act-title").textContent = "Change " + a.name;
+        $("act-save").textContent = "Save action";
+        $("act-cancel").hidden = false;
+        $("act-kind").value = a.kind; $("act-kind").disabled = true;
+        $("act-name").value = a.name; $("act-when").value = a.use_when || "";
+        $("act-rows").value = a.rows || ""; $("act-url").value = a.url || "";
+        kindShown(); tell("say4", "");
+        $("act-name").focus();
+      }
+      $("act-cancel").addEventListener("click", function () { resetAction(); tell("say4", ""); });
+      $("act-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var k = $("act-kind").value;
+        var body = { name: $("act-name").value, use_when: $("act-when").value };
+        if (k === "list") body.rows = $("act-rows").value;
+        if (k === "webhook") body.url = $("act-url").value.trim();
+        var req = editing ? call("PATCH", "/" + now.id + "/actions/" + editing.id, body)
+                          : call("POST", "/" + now.id + "/actions", Object.assign({ kind: k }, body));
+        $("act-save").disabled = true;
+        req.then(function () {
+          tell("say4", editing ? "Saved. Try it in the preview on Setup." : "Added. Try it in the preview on Setup.");
+          resetAction(); loadActions();
+        }, function (err) { tell("say4", err.message, true); })
+          .then(function () { $("act-save").disabled = false; });
       });
 
       // --- leads
@@ -647,7 +782,8 @@
         var changes = { facts: $("facts").value, greeting: $("greeting").value, name: $("name").value,
                 colour: $("colour").value, domains: $("domains").value.split(","),
                 daily_cap: $("cap").value, agent_id: $("agent").value,
-                collect_leads: $("leadsOn").checked, keep_chats: $("keepOn").checked };
+                collect_leads: $("leadsOn").checked, keep_chats: $("keepOn").checked,
+                as_agent: $("asAgent").checked };
         if (freshPages) changes.pages = freshPages;
         patch(changes, "Saved. The preview uses the new facts.");
       });
@@ -669,7 +805,14 @@
         patch({ enabled: true }, "It is on. Paste the line below into your site.");
       });
 
-      list();
+      // ?bot=<id> opens that chatbot (the office's agent card), ?tab= a tab.
+      var qs = new URLSearchParams(location.search), openBot = qs.get("bot") || "";
+      if (TABS.indexOf(qs.get("tab")) >= 0) tab = qs.get("tab");
+      if (openBot) {
+        call("GET", "/" + encodeURIComponent(openBot)).then(show, function () { tab = "setup"; list(); });
+      } else {
+        list();
+      }
     })();
   </script>
 </body>

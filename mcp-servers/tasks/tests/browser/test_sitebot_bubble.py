@@ -49,11 +49,11 @@ def _open(browser, config_status=200, config=None, reply=None, lead_status=200):
             return route.fulfill(status=config_status, headers=cors, content_type="application/json",
                                  body=json.dumps(config or {"name": "Rosa's Bakery", "greeting": "Hi! Ask me anything.",
                                                             "colour": "#aa3300"}))
-        if url.endswith("/lead"):
+        if url.endswith("/lead") or "/action/" in url:
             if route.request.method == "OPTIONS":
                 return route.fulfill(status=204, headers=dict(cors, **{
                     "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type"}))
-            leads.append(json.loads(route.request.post_data))
+            leads.append(dict(json.loads(route.request.post_data), _to=url.rsplit("/", 2)[-2:]))
             body = ({"thanks": "Thanks, Ana! Rosa's Bakery has your details and will get back to you."}
                     if lead_status == 200 else {"detail": "That email address does not look right."})
             return route.fulfill(status=lead_status, headers=cors, content_type="application/json",
@@ -204,4 +204,33 @@ def test_with_the_form_off_there_is_no_form_and_no_line(browser):
     page.get_by_text("I'm not sure", exact=False).wait_for()
     assert page.get_by_role("button", name="Leave your details").count() == 0
     assert page.get_by_text("This chat is shared").count() == 0
+    page.close()
+
+
+ACTION_REPLY = {"answer": "I can set up a tasting.", "offer_contact": False,
+                "action": {"id": "6f1c2d3e-0000-4000-8000-0000000000a2", "kind": "webhook",
+                           "name": "Book a tasting"}}
+
+
+def test_an_owners_webhook_action_opens_its_own_form_and_sends_to_it(browser):
+    """2026-12-16: an action the owner set up (here, send to their webhook)
+    opens the details form under the action's name, and what is typed goes
+    to that action, not to the plain leads."""
+    page, asked = _open(browser, config=LEADS_ON, reply=ACTION_REPLY)
+    page.locator("button[aria-label=\"Chat with Rosa's Bakery\"]").wait_for()
+    _ask(page, "Can I book a tasting?")
+    go = page.locator(".offer").get_by_role("button", name="Book a tasting")
+    go.wait_for()
+    go.click()
+    form = page.get_by_role("form", name="Book a tasting")
+    assert form.is_visible()
+    page.get_by_label("Name").fill("Ana Cruz")
+    page.get_by_label("Email").fill("ana@example.com")
+    page.locator(".lead .send").click()
+    page.get_by_text("Thanks, Ana!", exact=False).wait_for()
+    sent = asked.leads[0]
+    assert sent["_to"] == ["action", "6f1c2d3e-0000-4000-8000-0000000000a2"]
+    assert sent["name"] == "Ana Cruz" and sent["page"] == "https://rosasbakery.com/menu"
+    # The plain "Leave your details" link is still there: an action is not a lead.
+    assert page.get_by_role("button", name="Leave your details").count() == 1
     page.close()

@@ -3144,3 +3144,64 @@ def test_only_the_form_frame_can_close_it(page):
     page.evaluate("() => window.postMessage({type: 'aiui-agent-form-done'}, location.origin)")
     page.wait_for_timeout(200)
     assert page.locator("#agent-editor").count() == 1
+
+
+# --- an agent on its website, with actions (2026-12-16) ------------------------
+# Owner: "the user can just create agents and can create a webhook into it and
+# embed the chat into their own website, and the agent has actions".
+
+ACTIONS = [{"id": "7a1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "kind": "list",
+            "name": "<b>Our</b> services", "enabled": True},
+           {"id": "8a1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "kind": "webhook",
+            "name": "Book a tasting", "enabled": False}]
+
+
+def _sites(page, bots, made=None):
+    def answer(r):
+        url = r.request.url
+        if r.request.method == "POST" and url.endswith("/api/tasks/sitebots"):
+            made.append(json.loads(r.request.post_data))
+            bots.append(dict(SITEBOT, agent_id=made[-1]["agent_id"]))
+            return r.fulfill(status=200, content_type="application/json", body=json.dumps(bots[-1]))
+        if url.endswith("/actions"):
+            return r.fulfill(status=200, content_type="application/json", body=json.dumps({"actions": ACTIONS}))
+        return r.fulfill(status=200, content_type="application/json", body=json.dumps({"bots": bots}))
+    page.route("**/api/tasks/sitebots**", answer)
+    page.reload()
+    page.wait_for_selector(".who", state="visible")
+
+
+def test_the_card_lists_the_agents_actions_as_text(page):
+    _sites(page, [dict(SITEBOT)])
+    page.locator('.who[data-id="agent-iris-a103"]').click()
+    acts = page.locator("#side-agent .site-acts li").all_text_contents()
+    assert acts == ["<b>Our</b> services shows a list", "Book a tasting sends to your webhook, off"]
+
+
+def test_set_up_actions_opens_the_chatbot_over_the_floor_and_close_reads_it_back(page):
+    _sites(page, [dict(SITEBOT)])
+    page.locator('.who[data-id="agent-iris-a103"]').click()
+    before = page.url
+    page.locator("#side-agent").get_by_role("button", name="Set up actions").click()
+    frame = page.locator("#site-editor iframe")
+    assert frame.get_attribute("src") == ("/tasks/static/site-chatbots.html?bot=" + SITEBOT["id"] +
+                                          "&tab=actions")
+    assert page.url == before
+    page.locator("#site-editor").get_by_role("button", name="Close").click()
+    page.wait_for_selector("#site-editor", state="detached")
+    assert page.locator("#side-agent .site-card").count() == 1
+
+
+def test_put_on_my_website_makes_the_chatbot_for_this_agent_and_shows_the_webhook(page):
+    bots, made = [], []
+    _sites(page, bots, made)
+    page.locator('.who[data-id="agent-research-assistant-0001"]').click()
+    side = page.locator("#side-agent")
+    side.get_by_role("button", name="Put on my website").click()      # empty: nothing sent
+    assert made == []
+    side.locator(".site-in").fill("rosasbakery.com")
+    side.get_by_role("button", name="Put on my website").click()
+    page.wait_for_selector("#side-agent .site-card")
+    assert made == [{"url": "rosasbakery.com", "agent_id": "agent-research-assistant-0001"}]
+    pres = page.locator("#side-agent .site-pre").all_text_contents()
+    assert any("/api/tasks/sitebot/hook/sbh_secret" in p for p in pres)

@@ -20,12 +20,19 @@ The owner, signed in:
     PATCH  /api/tasks/sitebots/{id}/leads/{lid}       {status: new|done}
     DELETE /api/tasks/sitebots/{id}/leads/{lid}
     GET    /api/tasks/sitebots/{id}/activity          30 days in numbers, what it was unsure of
+    GET    /api/tasks/sitebots/{id}/actions           what it can do for a visitor (site_actions)
+    POST   /api/tasks/sitebots/{id}/actions           {kind, name, use_when, rows?, url?}
+    PATCH  /api/tasks/sitebots/{id}/actions/{aid}     name, use_when, rows, url, enabled
+    DELETE /api/tasks/sitebots/{id}/actions/{aid}
+    POST   /api/tasks/sitebots/{id}/actions/{aid}/try a webhook action's form in the preview:
+                                                      checked, never sent
 
 A visitor, from the owner's site (public; the key only names the chatbot):
     GET     /api/tasks/sitebot/{key}/config  name, greeting, colour, leads, notice
     POST    /api/tasks/sitebot/{key}/ask     {messages, chat?, page?}
     POST    /api/tasks/sitebot/{key}/lead    {name, email?, phone?, message?, chat?, page?}
-    OPTIONS the same three, for the browser's cross-site check
+    POST    /api/tasks/sitebot/{key}/action/{aid}  the same form, for a webhook action
+    OPTIONS the same four, for the browser's cross-site check
 
 Another server (public; the hook key IS the secret):
     POST    /api/tasks/sitebot/hook/{hook_key}  {message} or {messages}
@@ -43,6 +50,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+import site_actions
 import site_chatbot as bots
 import site_leads
 from auth import CurrentUser, current_user
@@ -164,6 +172,62 @@ async def remove(bid: str, user: CurrentUser = Depends(current_user)):
     return {"deleted": bid}
 
 
+# --- what it can do for a visitor (site_actions) -----------------------------------
+
+def _action_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail=str(exc))
+    return HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/sitebots/{bid}/actions")
+async def list_actions(bid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    return {"actions": await site_actions.list_for(user.email, bid)}
+
+
+@router.post("/sitebots/{bid}/actions")
+async def add_action(bid: str, body: dict, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    try:
+        return await site_actions.add(user.email, bid, body)
+    except (site_actions.Invalid, LookupError) as exc:
+        raise _action_error(exc) from None
+
+
+@router.patch("/sitebots/{bid}/actions/{aid}")
+async def change_action(bid: str, aid: str, body: dict,
+                        user: CurrentUser = Depends(current_user)):
+    if not bots.is_id(aid):
+        raise HTTPException(status_code=404, detail="That action was not found.")
+    await _mine(user.email, bid)
+    try:
+        return await site_actions.update(user.email, bid, aid, body)
+    except (site_actions.Invalid, LookupError) as exc:
+        raise _action_error(exc) from None
+
+
+@router.delete("/sitebots/{bid}/actions/{aid}")
+async def remove_action(bid: str, aid: str, user: CurrentUser = Depends(current_user)):
+    if not bots.is_id(aid) or not await site_actions.delete(user.email, bid, aid):
+        raise HTTPException(status_code=404, detail="That action was not found.")
+    return {"deleted": aid}
+
+
+@router.post("/sitebots/{bid}/actions/{aid}/try")
+async def try_action(bid: str, aid: str, body: LeadBody,
+                     user: CurrentUser = Depends(current_user)):
+    """The preview's form for a webhook action: checked as a visitor's would
+    be, sent nowhere."""
+    if not bots.is_id(aid):
+        raise HTTPException(status_code=404, detail="That action was not found.")
+    bot = await _mine(user.email, bid)
+    try:
+        return {"thanks": await site_actions.send(bot, aid, body.model_dump(), preview=True)}
+    except site_actions.Invalid as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 # --- what visitors left, for the owner ---------------------------------------------
 
 async def _mine(email: str, bid: str) -> dict:
@@ -268,7 +332,8 @@ async def _for_visitor(key: str, request: Request) -> tuple[dict | None, str]:
 @router.options("/sitebot/{key}/config")
 @router.options("/sitebot/{key}/ask")
 @router.options("/sitebot/{key}/lead")
-async def preflight(key: str, request: Request):
+@router.options("/sitebot/{key}/action/{aid}")
+async def preflight(key: str, request: Request, aid: str = ""):
     bot, origin = await _for_visitor(key, request)
     if not bot:
         return Response(status_code=404)
@@ -314,6 +379,24 @@ async def lead(key: str, body: LeadBody, request: Request):
     try:
         said = await site_leads.take_lead(bot, body.model_dump())
     except site_leads.Invalid as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400, headers=_cors(origin))
+    return JSONResponse({"thanks": said}, headers=_cors(origin))
+
+
+@router.post("/sitebot/{key}/action/{aid}")
+async def act(key: str, aid: str, body: LeadBody, request: Request):
+    """A visitor's form for one of the owner's webhook actions."""
+    bot, origin = await _for_visitor(key, request)
+    if not bot or not bots.is_id(aid):
+        return JSONResponse(_GONE, status_code=404)
+    who = bots.address_key(bot["id"], bots.visitor_address(
+        request.headers, request.client.host if request.client else ""))
+    if who and not await bots._spend_visitor(bot["id"], who):
+        return JSONResponse({"detail": bots.VISITOR_RESTING}, status_code=400,
+                            headers=_cors(origin))
+    try:
+        said = await site_actions.send(bot, aid, body.model_dump())
+    except site_actions.Invalid as exc:
         return JSONResponse({"detail": str(exc)}, status_code=400, headers=_cors(origin))
     return JSONResponse({"thanks": said}, headers=_cors(origin))
 

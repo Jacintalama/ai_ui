@@ -15,6 +15,14 @@ import routes_site_chatbot
 import site_chatbot as bots
 import site_reader
 
+@pytest.fixture(autouse=True)
+def _no_actions(monkeypatch):
+    """reply() reads the chatbot's actions and agent; these tests have neither."""
+    async def none(bot):
+        return [], None
+    monkeypatch.setattr(bots, "_actions_and_voice", none)
+
+
 BOT = {"id": "6f1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "name": "Rosa's Bakery",
        "site_url": "https://rosasbakery.com", "facts": "Hours\nMon to Sat 7am to 3pm",
        "greeting": "Hi!", "colour": "#0e7490",
