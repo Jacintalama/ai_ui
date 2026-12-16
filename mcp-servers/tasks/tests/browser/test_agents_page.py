@@ -2407,3 +2407,13 @@ def test_an_agent_with_no_website_is_put_on_one_from_the_edit_form(page):
     made = [x for x in page.sent if x["url"].endswith("/api/tasks/sitebots")]
     assert json.loads(made[0]["body"]) == {"url": "rosasbakery.com",
                                            "agent_id": "agent-mine-second-c5d6"}
+
+
+def test_edit_opened_from_the_address_shows_the_website_once_it_loads(page):
+    """The office opens Edit with ?edit=<id> before the website list is in.
+    Seen live 2026-12-17: Mia, on Basecamp, read "Not on a website yet"."""
+    page.sitebots.append(dict(SITEBOT))
+    page.goto(page.url.split("?")[0] + "?edit=agent-mine-a1b2&bare=1")
+    page.wait_for_selector("#agent-form", state="visible")
+    page.wait_for_selector("#form-site-code")
+    assert 'data-key="sb_pub"' in page.input_value("#form-site-code")
