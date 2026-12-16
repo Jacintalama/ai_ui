@@ -1,4 +1,4 @@
--- Rollback for 086_site_chatbot_leads.sql. Deletes every kept chat and lead.
+-- Rollback for 090_site_chatbot_leads.sql. Deletes every kept chat and lead.
 DROP TABLE IF EXISTS tasks.site_chatbot_day;
 DROP TABLE IF EXISTS tasks.site_chatbot_lead;
 DROP TABLE IF EXISTS tasks.site_chatbot_chat;

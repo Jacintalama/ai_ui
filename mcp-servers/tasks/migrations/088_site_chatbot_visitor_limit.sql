@@ -8,7 +8,7 @@
 -- `visitor` is a hash of the chatbot id and the visitor's address, never the
 -- address itself. Rows older than a day are deleted as new ones are written.
 --
--- 088: 086 is the leads branch, 087 the preview's own count.
+-- 088. The leads are 090 and the preview's own count 091 (086 and 087 were taken first).
 -- Idempotent, because db.py re-runs every migration on every startup.
 CREATE TABLE IF NOT EXISTS tasks.site_chatbot_visitor (
     bot_id   UUID        NOT NULL REFERENCES tasks.site_chatbot (id) ON DELETE CASCADE,

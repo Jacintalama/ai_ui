@@ -1,5 +1,5 @@
 """The owner's preview has its own daily count, against a real database
-(site_chatbot._spend_preview, migration 087, 2026-12-15).
+(site_chatbot._spend_preview, migration 091, 2026-12-15).
 
 Uses db_session_nondestructive: it truncates nothing, and every row here is
 made under a synthetic email and deleted in a finally.

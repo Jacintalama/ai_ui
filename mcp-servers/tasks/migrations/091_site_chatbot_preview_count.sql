@@ -1,4 +1,4 @@
--- 087: The owner's preview gets its own daily count (site_chatbot.py, 2026-12-15).
+-- 091: The owner's preview gets its own daily count (site_chatbot.py, 2026-12-15).
 --
 -- Until now a preview answer was counted against the chatbot's daily_cap,
 -- the visitors' answers, so an owner trying it used up their visitors' day
