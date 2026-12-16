@@ -2364,3 +2364,46 @@ def test_set_up_actions_opens_the_chatbot_on_its_actions_over_the_page(page):
         "/tasks/static/site-chatbots.html?bot=" + SITEBOT["id"] + "&tab=actions")
     page.locator("#site-overlay").get_by_role("button", name="Close").click()
     assert page.locator("#site-overlay").count() == 0
+
+
+# --- the website in the Edit agent form (2026-12-16) ---------------------------
+# Owner: "put in here, add actions, and the code for the embed link so the
+# user can just copy it and paste it into their website".
+
+def _edit(page, agent_id="agent-mine-a1b2"):
+    page.locator('[data-agent-id="%s"] [data-act="edit"]' % agent_id).click()
+    page.wait_for_selector("#agent-form", state="visible")
+
+
+def test_the_edit_form_holds_the_embed_code_and_the_actions(page):
+    _with_site(page)
+    _edit(page)
+    block = page.locator("#form-site")
+    assert block.is_visible()
+    code = page.input_value("#form-site-code")
+    assert code == ('<script src="http://127.0.0.1:%s/tasks/static/sitebot.js" '
+                    'data-key="sb_pub" async></script>' % page.url.split(":")[2].split("/")[0])
+    assert "Our services (shows a list)" in block.inner_text()
+    assert block.locator("b b").count() == 0          # a hostile site name stays text
+    block.get_by_role("button", name="Add or change actions").click()
+    assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=actions")
+
+
+def test_new_agent_has_no_website_part(page):
+    _with_site(page)
+    page.locator("#new-agent").click()
+    page.wait_for_selector("#agent-form", state="visible")
+    assert page.locator("#form-site").is_hidden()
+
+
+def test_an_agent_with_no_website_is_put_on_one_from_the_edit_form(page):
+    _edit(page, "agent-mine-second-c5d6")
+    block = page.locator("#form-site")
+    block.get_by_role("button", name="Put on my website").click()        # empty: nothing sent
+    assert [x for x in page.sent if "sitebots" in x["url"]] == []
+    page.fill("#form-site-url", "rosasbakery.com")
+    block.get_by_role("button", name="Put on my website").click()
+    page.wait_for_selector("#form-site-code")
+    made = [x for x in page.sent if x["url"].endswith("/api/tasks/sitebots")]
+    assert json.loads(made[0]["body"]) == {"url": "rosasbakery.com",
+                                           "agent_id": "agent-mine-second-c5d6"}
