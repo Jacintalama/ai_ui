@@ -24,6 +24,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import IntegrityError
 
 from agent_activity import SOURCE_JOB, STEP_FAILED, STEP_OK
+from agent_chat_store import place_job_message
 from db import session
 import agent_attach
 
@@ -347,14 +348,6 @@ async def finish_step(step_id: str, status: str, result: str | None = None,
     return closed
 
 
-def place_message(messages: list[dict], message: dict) -> None:
-    # A user message at the tail is still waiting for its stream to start.
-    at = len(messages)
-    while at and messages[at - 1].get("role") == "user":
-        at -= 1
-    messages.insert(at, message)
-
-
 class MissingJobChat(Exception):
     pass
 
@@ -379,7 +372,7 @@ async def finish_private_step(job: dict, step: dict, message: dict, shared_resul
         if closed is None:
             return False
         messages = list(row[0])
-        place_message(messages, message)
+        place_job_message(messages, message)
         await db.execute(sql_text("UPDATE tasks.agent_chats SET messages=CAST(:messages AS jsonb), "
                                   "updated_at=now() WHERE id=:chat AND user_email=:email"),
                          dict(keys, messages=json.dumps(messages)))

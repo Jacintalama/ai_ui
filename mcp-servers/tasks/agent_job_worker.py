@@ -19,7 +19,7 @@ import agent_evidence
 import agent_events
 import agent_job_brief
 import agent_job_store as job_store
-from agent_job_store import MissingJobChat, place_message
+from agent_job_store import MissingJobChat
 import agent_routing
 from routes_agent_turn import _agents_for, _run_turn
 from routes_agents import _pending_for_page
@@ -542,7 +542,7 @@ async def _step_done(job: dict, step: dict, answer: str,
         same_plan = any(m.get("role") == "job" and m.get("job_id") == job_id for m in current.messages)
         if current.chat_id == job["chat_id"] and same_plan and not any(
                 m.get("reply_id") == message["reply_id"] for m in current.messages):
-            place_message(current.messages, message)
+            store.place_job_message(current.messages, message)
     else:
         if not await job_store.finish_step(step["id"], "done", shared_result):
             return False
@@ -823,7 +823,7 @@ async def post_to_room(email: str, message: dict, pending: dict | None = None,
                     m.get("role") == "job" and m.get("job_id") == message.get("job_id")
                     for m in s.messages):
                 return False
-        place_message(s.messages, message)
+        store.place_job_message(s.messages, message)
         if pending:
             s.pending.update(pending)
         if s.chat_id is None:

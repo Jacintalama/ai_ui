@@ -159,6 +159,14 @@ async def create_chat(email: str, title: str, s: RoomSession,
     return chat_id
 
 
+def place_job_message(messages: list[dict], message: dict) -> None:
+    # A user message at the tail is still waiting for its stream to start.
+    at = len(messages)
+    while at and messages[at - 1].get("role") == "user":
+        at -= 1
+    messages.insert(at, message)
+
+
 async def save_chat(email: str, s: RoomSession) -> None:
     """Write the session back to its row.
 
@@ -170,6 +178,23 @@ async def save_chat(email: str, s: RoomSession) -> None:
     for i, reply_id, _, _ in agent_chat_replies.completed(s.chat_id, s.messages):
         s.messages[i].setdefault("reply_id", reply_id)
     async with session() as db:
+        messages = s.messages
+        plans = {m["job_id"] for m in messages if m.get("role") == "job" and m.get("job_id")}
+        if plans:
+            # A worker can publish between this session's last read and save.
+            # Lock the same row as finish_private_step; a clear has no plan to merge.
+            posted = (await db.execute(text("""
+                SELECT jsonb_path_query_array(messages,
+                    '$[*] ? (@.private_sources == true && exists(@.job_id) && exists(@.reply_id))')
+                FROM tasks.agent_chats WHERE id=:id AND user_email=:email FOR UPDATE
+            """), {"id": s.chat_id, "email": email})).scalar_one_or_none()
+            if messages is not s.messages:
+                return
+            present = {m.get("reply_id") for m in messages}
+            for reply in posted or []:
+                if reply["job_id"] in plans and reply["reply_id"] not in present:
+                    place_job_message(messages, reply)
+                    present.add(reply["reply_id"])
         await db.execute(
             text("UPDATE tasks.agent_chats "
                  "SET messages = CAST(:messages AS JSONB), "
