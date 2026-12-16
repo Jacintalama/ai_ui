@@ -47,6 +47,7 @@ ENTRIES = [
     ("data-aiui-channels", "Channels", None),
     ("data-aiui-graph", "Graph", None),
     ("data-aiui-agents", "AI Agents", None),
+    ("data-aiui-site-chatbots", "Website Chatbots", None),
 ]
 
 

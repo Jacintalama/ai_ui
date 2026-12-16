@@ -46,7 +46,7 @@
   // tests/test_feature_pages_embed.py.
   const AIUI_URL_PATHS = ["/app-builder", "/creations", "/cronjobs", "/cronjobs/output",
                           "/video-generation", "/channel", "/ai-agents",
-                          "/ai-agents/office", "/graph"];
+                          "/ai-agents/office", "/website-chatbots", "/graph"];
   const AIUI_PENDING_KEY = "__aiuiOpenPath";
 
   // Set the moment we decide to bounce. location.replace() does NOT stop this
@@ -411,6 +411,30 @@
             + '<circle cx="12.5" cy="8" r="1"></circle>'
             + '<circle cx="9" cy="13" r="1"></circle>'
             + '<circle cx="12.5" cy="13" r="1"></circle>';
+        },
+      },
+      {
+        attr: "data-aiui-site-chatbots",
+        // Every signed-in user: the chatbots API is owner-scoped. Before this
+        // (2026-12-16) the page was reached only from an agent's card in the
+        // office.
+        allUsers: true,
+        label: "Website Chatbots",
+        title: "Website Chatbots: a chatbot for your own website, from its pages",
+        href: "/tasks/static/site-chatbots.html",
+        urlPath: "/website-chatbots",
+        embed: true,
+        // a browser window with a speech bubble in it
+        setIcon: (svg) => {
+          svg.setAttribute("viewBox", "0 0 24 24");
+          svg.setAttribute("fill", "none");
+          svg.setAttribute("stroke", "currentColor");
+          svg.setAttribute("stroke-width", "2");
+          svg.setAttribute("stroke-linecap", "round");
+          svg.setAttribute("stroke-linejoin", "round");
+          svg.innerHTML = '<rect x="2" y="3" width="20" height="16" rx="2"></rect>'
+            + '<path d="M2 7h20"></path>'
+            + '<path d="M8 11h8v4h-4l-2 2v-2H8z"></path>';
         },
       },
     ];
