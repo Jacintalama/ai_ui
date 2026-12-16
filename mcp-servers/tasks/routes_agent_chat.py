@@ -22,6 +22,9 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
 from fastapi.responses import HTMLResponse
 from sse_starlette.sse import EventSourceResponse
 
+import agent_chat_replies
+import agent_evidence
+import agent_reply_feedback
 import agent_chat_render as render
 import agent_chat_store as store
 from auth import CurrentUser, current_user
@@ -54,6 +57,7 @@ from routes_agents import _pending_for_page
 log = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(agent_reply_feedback.router)
 
 #: Roughly how much conversation a round hands each agent, in characters.
 #: Everything fits until it does not: the point of one permanent room is that
@@ -149,6 +153,10 @@ def _turns_of(messages: list[dict]) -> list[dict]:
     """
     out = []
     for m in messages or []:
+        if m.get("private_sources"):
+            # A quoted answer stays visible to the owner, but never becomes
+            # another agent's evidence, memory, or room summary.
+            continue
         role = m.get("role")
         content = (m.get("content") or "").strip()
         if role in ("user", "assistant") and content:
@@ -239,6 +247,7 @@ def _clear_awaiting(messages: list[dict], ask_id: str) -> None:
         awaiting = m.get("awaiting")
         if isinstance(awaiting, dict) and awaiting.get("ask_id") == ask_id:
             m.pop("awaiting", None)
+            m["approval_request"] = True
 
 
 def _name_for(agent_id: str, agents: list[dict]) -> str:
@@ -298,10 +307,16 @@ def _failure_fragment(messages: list[dict], tid: str, name: str, answer: str,
     return render.into_turn(tid, render.failure(name, reason, fix))
 
 
+def _finished_reply(agent_id, name, answer, question, **fields):
+    return {"role": "assistant", "at": _now_iso(), "agent_id": agent_id,
+            "agent_name": name, "content": answer, "feedback_question": question,
+            "reply_id": uuid.uuid4().hex, **fields}
+
+
 def _question_events(messages: list[dict], pending: dict, tid: str,
                      agent_id: str, name: str, answer: str,
                      answering: str | None,
-                     raw_pending: object) -> list[dict] | None:
+                     raw_pending: object, private_sources=False) -> list[dict] | None:
     """Records an agent that stopped to ask, and returns what to stream for
     it, or None when this turn did not ask anything.
 
@@ -325,13 +340,14 @@ def _question_events(messages: list[dict], pending: dict, tid: str,
     # two answers at once, and keying by the agent would have the second
     # question quietly replace the first.
     ask_id = _ask_id()
-    pending[ask_id] = raw_pending
+    pending[ask_id] = dict(raw_pending, feedback_question=agent_chat_replies.question_text(
+        agent_routing.last_user_text(messages)))
     awaiting = dict(page_pending)
     awaiting["ask_id"] = ask_id
     messages.append({"role": "assistant", "at": _now_iso(), "agent_id": agent_id,
                      "agent_name": name, "content": answer,
                      "replying_to": answering,
-                     "awaiting": awaiting})
+                     "awaiting": awaiting, "private_sources": private_sources})
     events = []
     if answer:
         events.append({"event": "message",
@@ -605,6 +621,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     # question with a file on it went to the Drive agent alone, and a "yes"
     # with a picture on it approved nothing. The agents still read the files
     # (they are in the conversation); only who answers is decided without them.
+    feedback_question = agent_chat_replies.question_text(asked)
     asked = agent_attach.split(asked)[0]
     # From the meeting: the person's own words, and a host for a message
     # that names nobody (Meet in the office, 2026-12-03).
@@ -793,6 +810,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     passed = 0
     # Every answer given, in order, for the minutes a meeting leaves behind.
     said: list[tuple[str, str]] = []
+    prior = agent_evidence.prior_requests(messages)
 
     if met:
         agent_events.publish("meeting_started", agent_id=met[0],
@@ -837,7 +855,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
             meeting = (agent_activity.meeting_round()
                        if _is_a_meeting(speakers)
                        else contextlib.nullcontext())
-            with meeting, agent_escalation.asking(agent_escalation.Intent(
+            with meeting, agent_evidence.panel_turn(email, agent_id, asked, prior), agent_escalation.asking(agent_escalation.Intent(
                     person_text=asked, may_pass=may_pass)):
                 out = await _turn_for(email, agent, turn_history, names,
                                       roster=agents, graph=graph, now=now)
@@ -877,7 +895,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
                 continue
 
             question = _question_events(messages, pending, tid, agent_id, name,
-                                        answer, answering, out.get("pending"))
+                                        answer, answering, out.get("pending"), bool(out.get("private_sources")))
             if question is not None:
                 # A question is the agent speaking too. Failures, passes and
                 # notes are not, and are never announced.
@@ -889,18 +907,22 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
                 # point; silently losing everybody else is not.
                 continue
 
-            messages.append({"role": "assistant", "at": _now_iso(), "agent_id": agent_id,
-                             "agent_name": name, "content": answer,
-                             "replying_to": answering, "meeting": bool(met)})
-            said.append((name, answer))
+            reply = _finished_reply(agent_id, name, answer, feedback_question,
+                                    private_sources=bool(out.get("private_sources")),
+                                    replying_to=answering, meeting=bool(met))
+            messages.append(reply)
+            saved = messages is s.messages and await _save_logged(email, s)
+            if not out.get("private_sources"):
+                said.append((name, answer))
             # The round is not streamed, so this is the only moment the
             # office can see a bubble arrive. Its length, never its words.
             agent_events.publish("speaking_started", agent_id=agent_id,
                                  user_email=email, chars=len(answer))
             yield {"event": "message",
                    "data": render.into_turn(tid, render.agent_bubble(
-                       name, answer, answering, at=_now_iso()))}
-            if (chosen is not None and agent is chosen
+                       name, answer, answering, at=reply["at"],
+                       chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
+            if (chosen is not None and agent is chosen and not out.get("private_sources")
                     and await _jev_reply_ok(email, asked, answer) is False):
                 queue.extend(a for a in room
                              if str(a.get("id") or "") != agent_id)
@@ -915,7 +937,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
             name = str(fallback.get("name") or fallback.get("id") or "")
             yield {"event": "working",
                   "data": render.turn_status(tid, render.working(name))}
-            with agent_escalation.asking(agent_escalation.Intent(
+            with agent_evidence.panel_turn(email, fallback["id"], asked, prior), agent_escalation.asking(agent_escalation.Intent(
                     person_text=asked, may_pass=False)):
                 out = await _turn_for(email, fallback, history, names,
                                       roster=agents, graph=graph, now=now)
@@ -926,7 +948,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
             # exactly what used to send a real question into the note below.
             question = (None if fr is not None else _question_events(
                 messages, pending, tid, str(fallback.get("id") or ""), name,
-                answer, answering, out.get("pending")))
+                answer, answering, out.get("pending"), bool(out.get("private_sources"))))
             if fr is not None:
                 # This extra call can fail exactly like any other: a transient
                 # error, or the router running dry between the first round of
@@ -944,17 +966,20 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
                 for event in question:
                     yield event
             elif answer and not _is_pass(answer):
-                messages.append({"role": "assistant", "at": _now_iso(),
-                                 "agent_id": str(fallback.get("id") or ""),
-                                 "agent_name": name, "content": answer,
-                                 "replying_to": answering, "meeting": bool(met)})
-                said.append((name, answer))
+                reply = _finished_reply(str(fallback.get("id") or ""), name, answer,
+                                        feedback_question, private_sources=bool(out.get("private_sources")),
+                                        replying_to=answering, meeting=bool(met))
+                messages.append(reply)
+                saved = messages is s.messages and await _save_logged(email, s)
+                if not out.get("private_sources"):
+                    said.append((name, answer))
                 agent_events.publish(
                     "speaking_started", agent_id=str(fallback.get("id") or ""),
                     user_email=email, chars=len(answer))
                 yield {"event": "message",
                        "data": render.into_turn(tid, render.agent_bubble(
-                           name, answer, answering, at=_now_iso()))}
+                           name, answer, answering, at=reply["at"],
+                           chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
             else:
                 # It passed again even without being offered the option. Say so
                 # rather than leave the room silent: a person who typed
@@ -975,7 +1000,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
     # do and Open questions, by the agent that spoke first. Only a meeting
     # that was one (two answers or more) leaves any.
     if met and len(said) >= agent_minutes.MIN_ANSWERS:
-        async for event in _minutes_events(email, messages, tid, asked, said):
+        async for event in _minutes_events(email, messages, tid, asked, said, s):
             yield event
 
     if not agents:
@@ -989,7 +1014,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
 
 
 async def _minutes_events(email: str, messages: list[dict], tid: str,
-                          asked: str, said: list[tuple[str, str]]):
+                          asked: str, said: list[tuple[str, str]], s=None):
     """The minutes of the meeting that just ended, as the round's events: a
     wait line while they are taken, then the bubble, stored and announced
     like any answer so the office and the voice treat it as one. Nothing
@@ -1003,19 +1028,20 @@ async def _minutes_events(email: str, messages: list[dict], tid: str,
     if not got:
         yield {"event": "working", "data": render.turn_status(tid, "")}
         return
-    at = _now_iso()
-    messages.append({"role": "assistant", "at": at, "agent_id": lead_id,
-                     "agent_name": lead_name, "content": got["text"],
-                     "minutes": True})
+    reply = _finished_reply(lead_id, lead_name, got["text"], agent_chat_replies.question_text(asked),
+                            minutes=True)
+    messages.append(reply)
     agent_events.publish("speaking_started", agent_id=lead_id,
                          user_email=email, chars=len(got["text"]))
+    saved = s and messages is s.messages and await _save_logged(email, s)
     events_out.emit(email, "minutes.taken", {
         "agent_id": lead_id, "agent_name": lead_name, "question": asked,
         "text": got["text"], "todo": got.get("todo") or [],
         "written": got.get("written", 0)})
     yield {"event": "message",
            "data": render.into_turn(tid, render.agent_bubble(
-               lead_name, got["text"], None, label=agent_minutes.LABEL, at=at))}
+               lead_name, got["text"], None, label=agent_minutes.LABEL, at=reply["at"],
+               chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
 
 
 def _agent_id_of(messages: list[dict], name: str) -> str:
@@ -1035,7 +1061,7 @@ def _last_meeting(messages: list[dict]):
     for m in reversed(messages or []):
         role = m.get("role")
         if role == "assistant":
-            if m.get("meeting") and not m.get("minutes"):
+            if m.get("meeting") and not m.get("minutes") and not m.get("private_sources"):
                 group.append((str(m.get("agent_name") or ""), str(m.get("content") or "")))
             continue
         if role == "user":
@@ -1099,11 +1125,13 @@ def _take_queued_turn_id(s: store.RoomSession) -> str:
 _SAVES: set[asyncio.Task] = set()
 
 
-async def _save_logged(email: str, s: store.RoomSession) -> None:
+async def _save_logged(email: str, s: store.RoomSession) -> bool:
     try:
         await store.save_chat(email, s)
+        return True
     except Exception:                                       # noqa: BLE001
         log.exception("agent chat: could not save conversation %s", s.chat_id)
+        return False
 
 
 async def _save_despite_cancel(email: str, s: store.RoomSession) -> None:
@@ -1373,17 +1401,15 @@ async def agent_chat_minutes(agent: str = Form(""),
         return HTMLResponse(render.note("The minutes could not be taken just now. Try again in a moment."))
     lead_name = said[0][0]
     lead_id = _agent_id_of(s.messages, lead_name)
-    at = _now_iso()
-    s.messages.append({"role": "assistant", "at": at, "agent_id": lead_id,
-                       "agent_name": lead_name, "content": got["text"], "minutes": True})
-    try:
-        await store.save_chat(user.email, s)
-    except Exception:                                       # noqa: BLE001
-        log.exception("agent chat: could not save the minutes")
+    reply = _finished_reply(lead_id, lead_name, got["text"], agent_chat_replies.question_text(asked),
+                            minutes=True)
+    s.messages.append(reply)
+    saved = await _save_logged(user.email, s)
     agent_events.publish("speaking_started", agent_id=lead_id,
                          user_email=user.email, chars=len(got["text"]))
     return HTMLResponse(render.agent_bubble(lead_name, got["text"], None,
-                                            label=agent_minutes.LABEL, at=at))
+                                            label=agent_minutes.LABEL, at=reply["at"],
+                                            chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))
 
 
 @router.get("/tasks/agents/chat/stream", include_in_schema=False)
@@ -1649,13 +1675,29 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
     label = render.step_label(job_fields) if job_fields else ""
     # Cleared here, before the resume runs, so a reload shows no stale Yes
     # and No whatever _resume_turn does next.
+    feedback_question = pending.get("feedback_question")
+    if feedback_question is None:
+        # Bind legacy approvals to the turn which originally asked permission.
+        original = ""
+        for msg in s.messages:
+            if msg.get("role") == "user":
+                original = agent_chat_replies.question_text(msg.get("content"))
+            if (msg.get("awaiting") or {}).get("ask_id") == ask_id:
+                feedback_question = original
+                break
     _clear_awaiting(s.messages, ask_id)
 
     try:
-        out = await _resume_turn(
-            user_email=email, agent_id=agent_id,
-            conversation=list(pending.get("conversation") or []),
-            calls=list(pending.get("calls") or []), approved=yes)
+        saved = pending.get("evidence_request")
+        audience = contextlib.nullcontext()
+        if isinstance(saved, dict) and not job_step_id and any(a.get("id") == agent_id for a in agents):
+            audience = agent_evidence.panel_turn(email, agent_id, saved["question"],
+                                                 saved["prior"], saved["receipts"])
+        with audience:
+            out = await _resume_turn(
+                user_email=email, agent_id=agent_id,
+                conversation=list(pending.get("conversation") or []),
+                calls=list(pending.get("calls") or []), approved=yes)
     except Exception:                                       # noqa: BLE001
         log.exception("agent chat: resume failed for %s", agent_id)
         try:
@@ -1681,27 +1723,26 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
         # It asked again. Same rules, and a new question, so a new id: the
         # one just answered is spent.
         next_ask = _ask_id()
-        s.pending[next_ask] = (dict(raw_pending, **job_carry) if job_carry
-                               else raw_pending)
+        s.pending[next_ask] = dict(raw_pending, feedback_question=feedback_question, **job_carry)
         awaiting = dict(page_pending)
         awaiting["ask_id"] = next_ask
         s.messages.append({"role": "assistant", "at": _now_iso(), "agent_id": agent_id,
                            "agent_name": name, "content": answer,
-                           "awaiting": awaiting, **job_fields})
+                           "awaiting": awaiting, "private_sources": bool(out.get("private_sources")), **job_fields})
         html = ((render.agent_bubble(name, answer, label=label, at=_now_iso())
                  if answer else "")
                 + render.approval_bubble(name, next_ask,
                                          page_pending["calls"]))
     else:
-        s.messages.append({"role": "assistant", "at": _now_iso(), "agent_id": agent_id,
-                           "agent_name": name, "content": answer,
-                           **job_fields})
-        html = render.agent_bubble(name, answer, label=label, at=_now_iso())
+        reply = _finished_reply(agent_id, name, answer, feedback_question,
+                                private_sources=bool(out.get("private_sources")), **job_fields)
+        s.messages.append(reply)
 
-    try:
-        await store.save_chat(email, s)
-    except Exception:                                       # noqa: BLE001
-        log.exception("agent chat: could not save after an approval")
+    saved = await _save_logged(email, s)
+    if not page_pending:
+        html = render.agent_bubble(name, answer, label=label, at=reply["at"],
+                                   chat_id=s.chat_id if saved and feedback_question else None,
+                                   reply_id=reply["reply_id"])
     if job_step_id:
         # After the save, so the answer is in the row before the job moves
         # on and the worker posts into this same conversation.
@@ -1794,7 +1835,7 @@ async def agent_chat_thread(agent: str = "",
     who = _which_chat(agent)
     s = store.get_session(user.email, who)
     await _hydrate(user.email, s, who)
-    return HTMLResponse(render.thread(s.messages, private=bool(who),
+    return HTMLResponse(render.thread(s.messages, private=bool(who), chat_id=s.chat_id,
                                       jobs=await _jobs_for_thread(user.email,
                                                                   s)))
 

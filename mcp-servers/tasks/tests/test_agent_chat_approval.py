@@ -621,6 +621,9 @@ def test_an_ordinary_question_never_reaches_the_job_worker(monkeypatch):
     # When it was said rides on every stored message now (2026-10-16); the
     # shape this test pins is everything else.
     assert stored.pop("at", None)
+    assert stored.pop("reply_id") in r.text
+    assert stored.pop("feedback_question") == "email the boss"
+    assert stored.pop("private_sources") is False
     assert stored == {"role": "assistant", "agent_id": "agent-a",
                       "agent_name": "Ada", "content": "Sent it."}
 

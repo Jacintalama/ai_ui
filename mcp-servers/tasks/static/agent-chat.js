@@ -29,6 +29,68 @@
     if (token) { e.detail.headers["Authorization"] = "Bearer " + token; }
   });
 
+  async function replyFeedback(panel, change) {
+    if (panel.dataset.busy) return;
+    panel.dataset.busy = "1";
+    var fields = panel.querySelector("fieldset");
+    var status = panel.querySelector('[role="status"]');
+    var url = PANEL + "/" + encodeURIComponent(panel.dataset.chatId) + "/replies/" +
+      encodeURIComponent(panel.dataset.replyId) + "/feedback";
+    fields.disabled = true;
+    status.textContent = change ? "Saving..." : "Loading...";
+    try {
+      var options = { headers: authHeaders(), cache: "no-store" };
+      if (change) {
+        options.method = "POST";
+        options.body = JSON.stringify(change);
+      }
+      var response = await fetch(url, options);
+      var result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Feedback could not be saved.");
+      panel.querySelectorAll("[data-rating]").forEach(function (button) {
+        button.setAttribute("aria-pressed", String(button.dataset.rating === result.rating));
+      });
+      // A rating leaves an in-progress correction in the editor.
+      if (!change || !change.rating) {
+        panel.dataset.version = String(result.version);
+        panel.querySelector('[name="scope"]').value = result.scope;
+        panel.querySelector('[name="correction"]').value = result.correction;
+        panel.querySelector("[data-retract]").hidden = !result.version;
+      }
+      status.textContent = change ? "Saved." : "";
+      fields.disabled = false;
+    } catch (error) {
+      status.textContent = error.message || "Feedback could not be loaded. Close and reopen to retry.";
+      fields.disabled = !change;
+    } finally {
+      delete panel.dataset.busy;
+    }
+  }
+
+  document.addEventListener("toggle", function (event) {
+    var panel = event.target;
+    if (panel.matches && panel.matches(".reply-feedback[open]")) replyFeedback(panel);
+  }, true);
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest(".reply-feedback button");
+    if (!button) return;
+    var panel = button.closest(".reply-feedback");
+    if (button.dataset.rating) {
+      replyFeedback(panel, {rating: button.dataset.rating});
+      return;
+    }
+    var removing = button.hasAttribute("data-retract");
+    var correction = panel.querySelector('[name="correction"]').value.trim();
+    if (!removing && !correction) {
+      panel.querySelector('[role="status"]').textContent = "Enter the corrected information.";
+      return;
+    }
+    replyFeedback(panel, {correction: removing ? "" : correction,
+      scope: panel.querySelector('[name="scope"]').value.trim(),
+      expected_version: Number(panel.dataset.version)});
+  });
+
   //: Every conversation on the page. The agents page has one, #agent-thread;
   //: the office has a window per conversation (office/js/dock.js), each an
   //: .ap-thread of its own, so everything here works per thread and an

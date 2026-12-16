@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text
 
+import agent_chat_replies
 from db import session
 
 log = logging.getLogger(__name__)
@@ -166,6 +167,8 @@ async def save_chat(email: str, s: RoomSession) -> None:
     """
     if not s.chat_id:
         return
+    for i, reply_id, _, _ in agent_chat_replies.completed(s.chat_id, s.messages):
+        s.messages[i].setdefault("reply_id", reply_id)
     async with session() as db:
         await db.execute(
             text("UPDATE tasks.agent_chats "

@@ -334,3 +334,44 @@ def test_sse_close_clears_the_turns_status_row_not_the_empty_sink(browser):
         pg.close()
     finally:
         srv.shutdown()
+
+
+def test_feedback_on_an_individual_rendered_reply(page):
+    state = {"question": "Which rate?", "scope": "Which rate?", "correction": "", "version": 0,
+             "rating": None}
+    requests = []
+
+    def feedback(route):
+        if route.request.method == "POST":
+            data = route.request.post_data_json
+            requests.append(data)
+            if "rating" in data:
+                state["rating"] = data["rating"]
+            else:
+                assert data["expected_version"] == state["version"]
+                state.update(correction=data["correction"], scope=data["scope"])
+                state["version"] = state["version"] + 1 if data["correction"] else 0
+        route.fulfill(json=state)
+
+    page.route("**/tasks/agents/chat/c1/replies/r1/feedback", feedback)
+    page.add_script_tag(path=str(STATIC / "agent-chat.js"))
+    _append_beforeend(page, render.agent_bubble("Ada", "20 cents", chat_id="c1", reply_id="r1"))
+    panel = page.locator(".reply-feedback")
+    panel.get_by_text("Feedback", exact=True).click()
+    panel.get_by_label("Applies to").fill("Mileage")
+    panel.get_by_label("Correction", exact=True).fill("55 cents")
+    panel.get_by_role("button", name="Unhelpful").click()
+    page.wait_for_selector('[data-rating="unhelpful"][aria-pressed="true"]')
+    assert panel.get_by_label("Correction", exact=True).input_value() == "55 cents"
+    panel.get_by_role("button", name="Save correction").click()
+    panel.get_by_role("button", name="Remove correction").wait_for()
+    panel.get_by_text("Feedback", exact=True).click()
+    panel.get_by_text("Feedback", exact=True).click()
+    panel.get_by_role("button", name="Helpful", exact=True).click()
+    page.wait_for_selector('[data-rating="helpful"][aria-pressed="true"]')
+    panel.get_by_role("button", name="Remove correction").click()
+    page.wait_for_selector('[data-retract]', state="hidden")
+    assert requests == [{"rating": "unhelpful"},
+                        {"correction": "55 cents", "scope": "Mileage", "expected_version": 0},
+                        {"rating": "helpful"},
+                        {"correction": "", "scope": "Mileage", "expected_version": 1}]

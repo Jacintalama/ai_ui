@@ -635,3 +635,11 @@ form.ap-composer > input[name="message"][type="text"] { flex-basis: 0; }
   /* One column, so there is nothing to drag between. */
   .ap-resize { display: none; }
 }
+
+.reply-feedback { margin-top: .45rem; font-size: .85rem; }
+.reply-feedback summary { cursor: pointer; width: fit-content; }
+.reply-feedback fieldset { border: 0; padding: .5rem 0; margin: 0; min-width: 0; }
+.reply-feedback label { display: block; margin: .5rem 0; }
+.reply-feedback input, .reply-feedback textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
+.reply-feedback button { font: inherit; cursor: pointer; }
+.reply-feedback button[aria-pressed="true"] { font-weight: bold; outline: 2px solid currentColor; }
