@@ -1,5 +1,7 @@
 """Private, versioned evidence for an owner's agent."""
 import io
+import hashlib
+import json
 import re
 from pathlib import Path
 from sqlalchemy import text
@@ -20,6 +22,10 @@ class MissingSource(Exception):
 
 
 class StaleSource(Exception):
+    pass
+
+
+class RequestConflict(Exception):
     pass
 
 
@@ -115,6 +121,30 @@ async def publish(s, email, agent, title, body, kind, source_id=None, version=No
         [dict(id=row["id"], ordinal=i, excerpt=p, header=" ".join([title, scope, question]))
          for i, p in enumerate(passages(body), 1)])
     return row
+
+
+async def create(s, email, agent, title, body, kind, request_key=None, file_identity=None):
+    if not request_key:
+        return await publish(s, email, agent, title, body, kind)
+    identity = json.dumps([kind, title, file_identity or body], ensure_ascii=False)
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    params = dict(email=email, agent=agent, key=request_key, digest=digest)
+    await s.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
+                    {"key": f"knowledge/create/{email}/{agent}/{request_key}"})
+    prior = (await s.execute(text(f"""SELECT source_id,digest FROM tasks.agent_knowledge_request
+        WHERE {OWNER} AND request_key=:key"""), params)).mappings().first()
+    if prior:
+        if prior["digest"] != digest:
+            raise RequestConflict("This draft was already submitted with different content.")
+        try:
+            return await source(s, email, agent, prior["source_id"])
+        except MissingSource as exc:
+            raise RequestConflict("The previously submitted source was deleted.") from exc
+    result = await publish(s, email, agent, title, body, kind)
+    await s.execute(text("""INSERT INTO tasks.agent_knowledge_request
+        (user_email,agent_id,request_key,digest,source_id) VALUES (:email,:agent,:key,:digest,:id)"""),
+        dict(params, id=result["id"]))
+    return result
 
 
 async def remove(s, email, agent, source_id, version):

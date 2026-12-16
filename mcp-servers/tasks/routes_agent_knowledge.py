@@ -1,8 +1,9 @@
 """Authenticated owner controls for agent knowledge."""
 from contextlib import asynccontextmanager
+import hashlib
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
@@ -30,6 +31,8 @@ async def transaction():
         raise HTTPException(404, "Source not found.")
     except knowledge.StaleSource:
         raise HTTPException(409, "The source changed. Reopen it to load the current version.")
+    except knowledge.RequestConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except SQLAlchemyError as exc:
@@ -52,26 +55,33 @@ async def listing(agent_id: str, email: str = Depends(owner)):
 
 
 @router.post("")
-async def add(agent_id: str, body: Note, email: str = Depends(owner)):
+async def add(agent_id: str, body: Note, email: str = Depends(owner),
+              idempotency_key: str | None = Header(None, min_length=1, max_length=128)):
     async with transaction() as db:
-        return {"source": await knowledge.publish(db, email, agent_id, body.title, body.text, "note")}
+        return {"source": await knowledge.create(db, email, agent_id, body.title, body.text, "note",
+                                                 idempotency_key)}
 
 
-async def publish_file(email, agent_id, file, title, source_id=None, version=None):
+async def publish_file(email, agent_id, file, title, source_id=None, version=None, request_key=None):
     data = await file.read(knowledge.MAX_BYTES + 1)
     if len(data) > knowledge.MAX_BYTES:
         raise HTTPException(413, "Choose a file of 8 MB or less.")
     filename = file.filename or ""
     async with transaction() as db:
         body = await run_in_threadpool(knowledge.read_file, filename, data)
+        if source_id is None:
+            identity = [filename, hashlib.sha256(data).hexdigest()] if request_key else None
+            return {"source": await knowledge.create(db, email, agent_id, title or filename,
+                                                     body, "file", request_key, identity)}
         return {"source": await knowledge.publish(db, email, agent_id, title or filename, body,
                                                   "file", source_id, version)}
 
 
 @router.post("/upload")
 async def upload(agent_id: str, file: UploadFile = File(...), title: str = Form(""),
-                 email: str = Depends(owner)):
-    return await publish_file(email, agent_id, file, title)
+                 email: str = Depends(owner),
+                 idempotency_key: str | None = Header(None, min_length=1, max_length=128)):
+    return await publish_file(email, agent_id, file, title, request_key=idempotency_key)
 
 
 @router.put("/{source_id}/upload")

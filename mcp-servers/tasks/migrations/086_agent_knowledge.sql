@@ -20,3 +20,12 @@ CREATE TABLE IF NOT EXISTS tasks.agent_knowledge_passage (
     PRIMARY KEY (source_id,ordinal)
 );
 CREATE INDEX IF NOT EXISTS agent_knowledge_terms ON tasks.agent_knowledge_passage USING gin (terms);
+-- Keep the digest after deletion so a delayed upload retry cannot restore it.
+CREATE TABLE IF NOT EXISTS tasks.agent_knowledge_request (
+    user_email text NOT NULL,
+    agent_id text NOT NULL,
+    request_key text NOT NULL,
+    digest text NOT NULL,
+    source_id uuid NOT NULL,
+    PRIMARY KEY (user_email,agent_id,request_key)
+);

@@ -31,6 +31,9 @@ async def library(monkeypatch, db_session_nondestructive):
             yield client, owner
     finally:
         await db_session_nondestructive.execute(text(
+            "DELETE FROM tasks.agent_knowledge_request WHERE user_email=:owner"
+        ), {"owner": owner})
+        await db_session_nondestructive.execute(text(
             "DELETE FROM tasks.agent_knowledge_source WHERE user_email=:owner"
         ), {"owner": owner})
         await db_session_nondestructive.commit()
@@ -178,3 +181,26 @@ async def test_many_handbooks_do_not_hide_applicable_correction(library):
     hits = await agent_knowledge.search(owner, "writer", "What is our mileage reimbursement rate per mile?")
     assert any(h["kind"] == "correction" and h["excerpt"] == "Use 63 cents." for h in hits)
     assert any(h["kind"] == "note" for h in hits)
+
+
+@requires_db
+async def test_create_retries_preserve_edits_and_deletion(library):
+    client, _ = library
+    key = {"Idempotency-Key": "draft-key"}
+    body = {"title": "Policy", "text": "Written notice."}
+    async def create():
+        return (await client.post(URL, json=body, headers=key)).json()["source"]
+    one, two = await asyncio.gather(create(), create())
+    assert one["id"] == two["id"]
+    url = URL + "/" + one["id"]
+    await client.put(url, json={"title": "Policy", "text": "Email notice.", "version": 1})
+    assert (await create())["text"] == "Email notice."
+    assert (await client.post(URL, json=dict(body, title="Other"), headers=key)).status_code == 409
+    other_agent = URL.replace("writer", "analyst")
+    file = {"file": ("memo.md", b"Send by Friday")}
+    uploaded = await client.post(other_agent + "/upload", files=file, headers=key)
+    replay = await client.post(other_agent + "/upload", files=file, headers=key)
+    assert uploaded.json()["source"]["id"] == replay.json()["source"]["id"] != one["id"]
+    await client.delete(url + "?version=2")
+    assert (await client.post(URL, json=body, headers=key)).status_code == 409
+    assert (await client.get(URL)).json() == {"sources": []}
