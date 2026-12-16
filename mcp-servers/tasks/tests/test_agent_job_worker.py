@@ -79,6 +79,7 @@ class FakeStore:
         #: Step ids whose current attempt ran a tool (step_acted).
         self.acted = set()
         self.acted_error = None
+        self.private_messages = []
         #: What each sweep_stuck call was told to leave alone, and what the
         #: next one returns.
         self.sweeps = []
@@ -130,11 +131,20 @@ class FakeStore:
         job = self.jobs.get(job_id)
         return copy.deepcopy(job) if job else None
 
+    async def earlier_requests(self, job):
+        return job.get("prior", [])
+
     async def finish_step(self, step_id, status, result=None, run_id=None):
         _, st = self._step(step_id)
         if st["status"] != "running":
             return False
         st["status"], st["result"] = status, result
+        return True
+
+    async def finish_private_step(self, job, step, message, shared_result):
+        if not await self.finish_step(step["id"], "done", shared_result):
+            return False
+        self.private_messages.append((job["chat_id"], message))
         return True
 
     async def sweep_stuck(self, exclude_job_ids=()):
@@ -223,9 +233,9 @@ class Harness:
         async def agents_for(email):
             return list(ROSTER)
 
-        async def post(email, message, pending=None, title=""):
+        async def post(email, message, pending=None, title="", expected_chat_id=None):
             h.posted.append({"email": email, "message": dict(message),
-                             "pending": pending})
+                             "pending": pending, "expected_chat_id": expected_chat_id})
             return True
 
         def publish(event, **kw):
@@ -311,6 +321,75 @@ async def test_three_steps_run_in_order_and_the_lead_closes_the_job(h):
                                         "job_id": "job-1", "status": "done"}]
     assert {kw["agent_id"] for kw in h.named("speaking_started")} == {
         "mia", "ada", "dev", "lead"}
+
+
+async def test_verified_owner_job_uses_only_assigned_agent_knowledge(h, monkeypatch):
+    from unittest.mock import AsyncMock
+    import agent_knowledge
+    import agent_evidence
+
+    email = "owner@example.com"
+    job = h.store.add("owner-job", email, ["mia", "ada"])
+    job["owner_team_chat"] = True
+    job["prior"] = ["Keep all drafts unpublished."]
+    lookup = AsyncMock(return_value=[])
+    monkeypatch.setattr(agent_knowledge, "search", lookup)
+    seen = []
+
+    async def run(user_email, agent_id, messages, **kwargs):
+        seen.append(str(messages))
+        assert "Mia's private rate" not in seen[-1]
+        if agent_id == "mia":
+            assert job["prior"][0] in seen[-1]
+            assert await agent_evidence.for_turn(email, "ada") is None
+            await agent_evidence.for_turn(email, agent_id)
+            return {"answer": "Mia's private rate", "private_sources": True}
+        if agent_id == "ada":
+            assert await agent_evidence.for_turn(email, "mia") is None
+            await agent_evidence.for_turn(email, agent_id)
+        return {"answer": "Other work"}
+
+    monkeypatch.setattr(worker, "_run_turn", run)
+    await _run_until(_done(h.store, job["id"]))
+    assert [call.args for call in lookup.await_args_list] == [
+        (email, agent, task, job["prior"][0] + " " + job["request"])
+        for agent, task in [("mia", "task 1"), ("ada", "task 2")]]
+    assert len(seen) == 3
+    assert "Mia's private rate" not in str(job)
+    ((chat_id, message),) = h.store.private_messages
+    assert chat_id == job["chat_id"] and message["private_sources"]
+    assert message["content"] == "Mia's private rate"
+
+
+async def test_disappeared_owner_chat_fails_step_without_replaying_tools(h, monkeypatch):
+    job = h.store.add("job", "p@example.com", ["mia"])
+    h.answers["mia"] = [{"answer": "private value", "private_sources": True}]
+
+    async def disappeared(*args):
+        raise worker.MissingJobChat()
+
+    monkeypatch.setattr(h.store, "finish_private_step", disappeared)
+    await _run_until(_done(h.store, job["id"]))
+    assert job["status"] == "failed"
+    assert job["steps"][0]["attempts"] == 1
+    assert "original conversation" in job["steps"][0]["result"]
+    assert "private value" not in str(h.posted)
+
+
+@pytest.mark.parametrize(("owner_chat", "agent"), [(False, "mia"), (True, "removed-agent")])
+async def test_unverified_job_or_agent_does_not_get_library(h, monkeypatch, owner_chat, agent):
+    import agent_evidence
+
+    job = h.store.add("job", "p@example.com", [agent])
+    job["owner_team_chat"] = owner_chat
+
+    async def run(email, agent_id, messages, **kwargs):
+        assert not agent_evidence.in_panel(email, agent_id)
+        return {"answer": "Without library"}
+
+    monkeypatch.setattr(worker, "_run_turn", run)
+    await _run_until(_done(h.store, job["id"]))
+    assert job["status"] == "done"
 
 
 async def test_a_step_that_fails_once_is_retried(h):
@@ -536,7 +615,7 @@ async def test_a_question_that_cannot_be_shown_fails_the_job(h, monkeypatch):
                          "pending": held}]
     tried = []
 
-    async def post(email, message, pending=None, title=""):
+    async def post(email, message, pending=None, title="", expected_chat_id=None):
         tried.append({"message": dict(message), "pending": pending})
         return not pending          # the question fails; a plain note lands
 
@@ -775,6 +854,17 @@ async def test_an_answer_after_stop_changes_nothing(h, woken):
     assert h.posted == [] and not woken
 
 
+async def test_last_step_private_approval_result_stays_out_of_closing_brief(h, woken):
+    _held_job(h, held_at=2)
+    await worker.resume_after_answer("job-1-s2", {"answer": "private account number",
+                                                "private_sources": True}, job_id="job-1")
+    await _settle()
+    job = h.store.jobs["job-1"]
+    assert job["status"] == "done"
+    assert worker._PRIVATE_RESULT in h.turns[-1]["text"]
+    assert "private account number" not in str(h.turns) + str(job)
+
+
 async def test_a_resume_that_failed_stops_the_job(h, woken):
     """No retry: on Yes the tool may already have run, and running the step
     again would ask for it again."""
@@ -906,6 +996,15 @@ async def test_a_post_never_touches_a_round_about_to_run(room):
     assert s.messages[-1]["content"] == "a new question"
     assert s.messages[-2] == msg
     assert s.streaming is True
+
+
+async def test_private_job_output_cannot_move_to_a_replacement_chat(room):
+    store, saved, _ = room
+    s = store.get_session("p@x.com", None)
+    s.chat_id = "new-chat"
+    assert not await worker.post_to_room("p@x.com", {"role": "assistant", "content": "secret"},
+                                         expected_chat_id="old-chat")
+    assert not s.messages and not saved
 
 
 async def test_a_held_question_is_stored_where_yes_and_no_find_it(room):

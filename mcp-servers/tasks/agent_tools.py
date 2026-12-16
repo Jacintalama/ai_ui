@@ -18,6 +18,7 @@ from sqlalchemy import text as sql_text
 
 import agent_access
 import agent_activity
+import agent_evidence
 import agent_events
 import agent_handoff
 import agent_made
@@ -1141,7 +1142,8 @@ async def _execute_tool_call_inner(
     # caller that passed one gets its own object mutated; a caller that did not
     # gets a throwaway, and both paths run exactly the same code.
     outcome = outcome if outcome is not None else ToolOutcome()
-    if tools_barred():
+    scoped = agent_evidence.in_panel(user_email, agent_id)
+    if tools_barred() or (scoped and not allowed_native_tools):
         return outcome.refused("There are no tools for this. Nothing was run.")
     # Shape checks before anything is read off these, and note that they sit
     # OUTSIDE the try below. `(tool_call or {})` only substitutes for a FALSY
@@ -1287,6 +1289,8 @@ async def _execute_tool_call_inner(
             return outcome.ok(
                 await _run_native(source, name, params, user_email, agent_id))
 
+        if scoped and "server:mcp-proxy" not in allowed_native_tools:
+            return outcome.refused("That integration is unavailable to this agent.")
         if name in PROXY_META_ABSENT:
             return outcome.failed(NO_SUCH_TOOL.format(name=name))
 

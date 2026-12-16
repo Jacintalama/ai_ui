@@ -43,6 +43,39 @@ defaults:
     working-directory: mcp-servers/tasks
 
 jobs:
+  agent-knowledge:
+    name: Agent knowledge end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography httpx beautifulsoup4 playwright
+      - name: playwright version for the cache key
+        id: pw
+        run: |
+          v=$(python -c 'from importlib.metadata import version; print(version("playwright"))')
+          test -n "$v"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+      - name: cache the browser
+        id: browser_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.pw.outputs.v }}
+      - name: chromium for the browser tests
+        if: steps.browser_cache.outputs.cache-hit != 'true'
+        run: |
+          python -m playwright install --with-deps chromium ||
+            python -m playwright install chromium
+      - run: bash scripts/dev_up.sh up
+      - run: python scripts/dev_knowledge_e2e.py
+
   unit:
     name: unit (no database)
     runs-on: ubuntu-latest

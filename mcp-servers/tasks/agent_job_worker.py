@@ -7,15 +7,19 @@ runs it as an ordinary agent turn and posts the result in the team chat. See
 docs/plans/2026-10-14-agent-team-jobs-design.md.
 """
 import asyncio
+from contextlib import nullcontext
 import logging
 import os
+import uuid
 
 import agent_activity
 import agent_chat_store as store
 import agent_escalation
+import agent_evidence
 import agent_events
 import agent_job_brief
 import agent_job_store as job_store
+from agent_job_store import MissingJobChat
 import agent_routing
 from routes_agent_turn import _agents_for, _run_turn
 from routes_agents import _pending_for_page
@@ -87,6 +91,7 @@ _UNSHOWN_REASON = "its question could not be shown"
 _TIMED_OUT = "it ran out of time"
 _BROKE = "something went wrong on our side"
 _NO_RESULT = "it gave no result"
+_PRIVATE_RESULT = "The result is in the agent's private reply to the owner."
 
 #: job id -> the asyncio task running that job's step right now. A job runs
 #: one step at a time (agent_job_store.claim_next_step), so one task per job
@@ -488,19 +493,26 @@ async def run_step(step: dict) -> None:
                          job_id=job_id, step=position, of=total)
     messages = agent_job_brief.step_messages(job.get("request") or "", steps,
                                              position, names)
-    out, reason = await _turn(email, agent_id, name, messages,
-                              request=job.get("request") or "")
+    request = job.get("request") or ""
+    audience = nullcontext()
+    if job.get("owner_team_chat") and agent_id in names:
+        prior = await job_store.earlier_requests(job)
+        messages = [{"role": "user", "content": words} for words in prior] + messages
+        audience = agent_evidence.panel_turn(email, agent_id, step["task"], [*prior, request])
+    with audience:
+        out, reason = await _turn(email, agent_id, name, messages, request=request)
     if _held(out):
         await _hold(job, step, out, name, total)
         return
     if out is None:
         await _failed(job, step, name, total, reason or _BROKE, names)
         return
-    await _step_done(job, step, out["answer"], names)
+    await _step_done(job, step, out["answer"], names,
+                     private_sources=bool(out.get("private_sources")))
 
 
 async def _step_done(job: dict, step: dict, answer: str,
-                     names: dict[str, str]) -> bool:
+                     names: dict[str, str], private_sources: bool = False) -> bool:
     """Record a step's answer, post it, and close the job after the last
     step. False when the step had been stopped: one-way, so its answer is
     neither recorded nor posted."""
@@ -511,19 +523,36 @@ async def _step_done(job: dict, step: dict, answer: str,
     position = int(step["position"])
     agent_id = str(step["agent_id"])
     name = names.get(agent_id) or agent_id
-    if not await job_store.finish_step(step["id"], "done", answer):
-        return False
-    await post_to_room(email, {"role": "assistant", "agent_id": agent_id,
-                               "agent_name": name, "content": answer,
-                               "job_id": job_id, "step": position,
-                               "of": total},
-                       title=job.get("request") or "")
+    # Job results feed the next agent and the lead. Keep the full private
+    # answer in the authenticated chat only, including across worker restarts.
+    shared_result = _PRIVATE_RESULT if private_sources else answer
+    message = {"role": "assistant", "agent_id": agent_id, "agent_name": name,
+               "content": answer, "feedback_question": job.get("request"),
+               "private_sources": private_sources, "job_id": job_id, "step": position, "of": total}
+    if private_sources:
+        message["reply_id"] = uuid.uuid4().hex
+        try:
+            if not await job_store.finish_private_step(job, step, message, shared_result):
+                return False
+        except MissingJobChat:
+            await _failed(job, dict(step, attempts=MAX_ATTEMPTS), name, total,
+                          "the original conversation is no longer available", names)
+            return False
+        current = store.get_session(email, None)
+        same_plan = any(m.get("role") == "job" and m.get("job_id") == job_id for m in current.messages)
+        if current.chat_id == job["chat_id"] and same_plan and not any(
+                m.get("reply_id") == message["reply_id"] for m in current.messages):
+            store.place_job_message(current.messages, message)
+    else:
+        if not await job_store.finish_step(step["id"], "done", shared_result):
+            return False
+        await post_to_room(email, message, title=job.get("request") or "")
     agent_events.publish("step_finished", agent_id=agent_id, user_email=email,
                          job_id=job_id, step=position, of=total, status="ok")
     agent_events.publish("speaking_started", agent_id=agent_id,
                          user_email=email, chars=len(answer))
     if steps and position >= max(int(st["position"]) for st in steps):
-        done = [dict(st, status="done", result=answer)
+        done = [dict(st, status="done", result=shared_result)
                 if st["id"] == step["id"] else st for st in steps]
         await _close(job, done, names)
     return True
@@ -550,6 +579,7 @@ async def _hold(job: dict, step: dict, out: dict, name: str,
     if not await job_store.set_status(job_id, "needs_you"):
         return
     raw = dict(out["pending"])
+    raw["feedback_question"] = job.get("request") or ""
     raw["job_step_id"] = str(step["id"])
     raw["job_id"] = job_id
     # So the answer, drawn by the chat, carries the same "Step n of m".
@@ -564,7 +594,8 @@ async def _hold(job: dict, step: dict, out: dict, name: str,
         email, {"role": "assistant", "agent_id": str(step["agent_id"]),
                 "agent_name": name, "content": answer, "awaiting": awaiting,
                 "job_id": job_id, "step": position, "of": total},
-        pending={ask_id: raw}, title=job.get("request") or "")
+        pending={ask_id: raw}, title=job.get("request") or "",
+        expected_chat_id=job.get("chat_id") if raw.get("evidence_request") else None)
     if not posted:
         if not await job_store.finish_step(step["id"], "failed",
                                            _UNSHOWN_REASON):
@@ -708,7 +739,8 @@ async def _resume(step_id: str, out: dict | None, job_id: str | None) -> None:
         await _failed(job, dict(step, attempts=MAX_ATTEMPTS), name,
                       len(steps), reason or _BROKE, names)
         return
-    answer = judged["answer"]
+    # The approval handler already saved the full answer in the owner's chat.
+    answer = _PRIVATE_RESULT if judged.get("private_sources") else judged["answer"]
     position = int(step["position"])
     if position >= max(int(st["position"]) for st in steps):
         done = [dict(st, status="done", result=answer)
@@ -769,26 +801,8 @@ async def _close_in_a_slot(job_id: str, job: dict, steps: list[dict],
             _RUNNING.pop(job_id, None)
 
 
-def _place(messages: list[dict], message: dict) -> None:
-    """Add a job's message to the conversation, behind any unanswered
-    question at the end.
-
-    A user message at the tail is how the chat stream knows a round is still
-    owed (routes_agent_chat.agent_chat_stream): the send appends it, then
-    the browser connects. A step result landing in that gap must not become
-    the tail, or the stream would read the question as answered and run no
-    round for it. Anywhere else, a round mid flight with its claim marker
-    last included, appending is safe: the round drops its marker afterwards
-    wherever it is.
-    """
-    at = len(messages)
-    while at > 0 and (messages[at - 1] or {}).get("role") == "user":
-        at -= 1
-    messages.insert(at, message)
-
-
 async def post_to_room(email: str, message: dict, pending: dict | None = None,
-                       title: str = "") -> bool:
+                       title: str = "", expected_chat_id: str | None = None) -> bool:
     """Put one job message into this person's team chat and save it.
 
     The same session, hydrate and shielded save the chat round uses, so the
@@ -804,7 +818,12 @@ async def post_to_room(email: str, message: dict, pending: dict | None = None,
         room = _room()
         s = store.get_session(email, None)
         await room._hydrate(email, s, None)
-        _place(s.messages, message)
+        if expected_chat_id is not None:
+            if s.chat_id != expected_chat_id or not any(
+                    m.get("role") == "job" and m.get("job_id") == message.get("job_id")
+                    for m in s.messages):
+                return False
+        store.place_job_message(s.messages, message)
         if pending:
             s.pending.update(pending)
         if s.chat_id is None:

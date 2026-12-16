@@ -13,6 +13,7 @@ import re
 import uuid
 from urllib.parse import quote
 
+import agent_chat_replies
 import agent_attach
 import agent_routing
 
@@ -279,8 +280,23 @@ def _without_route_footer(content: str) -> str:
     return body.strip() if found else content
 
 
+def reply_feedback(chat_id, reply_id):
+    if not chat_id or not reply_id:
+        return ""
+    return (f'<details class="reply-feedback" data-chat-id="{esc(str(chat_id))}" '
+            f'data-reply-id="{esc(str(reply_id))}"><summary>Feedback</summary>'
+            '<fieldset disabled><legend>Rate this reply</legend>'
+            '<button type="button" data-rating="helpful" aria-pressed="false">Helpful</button> '
+            '<button type="button" data-rating="unhelpful" aria-pressed="false">Unhelpful</button>'
+            '<label>Applies to<input name="scope" maxlength="240"></label>'
+            '<label>Correction<textarea name="correction" rows="3" maxlength="8000"></textarea></label>'
+            '<button type="button" data-save-correction>Save correction</button> '
+            '<button type="button" data-retract hidden>Remove correction</button></fieldset>'
+            '<span role="status"></span></details>')
+
+
 def agent_bubble(name: str, content: str, replying_to=None,
-                 label: str = "", at=None) -> str:
+                 label: str = "", at=None, chat_id=None, reply_id=None) -> str:
     """One agent's finished answer: its own row, its own name, its own avatar.
 
     This is the entire feature. Nothing is stacked into another agent's bubble,
@@ -317,7 +333,7 @@ def agent_bubble(name: str, content: str, replying_to=None,
             f'<div class="awho">{esc(name)}</div>'
             + (f'<div class="astep">{esc(label)}</div>' if label else "")
             + f'<div class="atext md">{esc(content)}</div>'
-            f'{app_cards_for(content)}'
+            f'{app_cards_for(content)}{reply_feedback(chat_id, reply_id)}'
             '</div></div>')
 
 
@@ -570,7 +586,7 @@ def minutes_label(m: dict) -> str:
 
 
 def thread(messages: list[dict], private: bool = False,
-           jobs: dict | None = None) -> str:
+           jobs: dict | None = None, chat_id=None) -> str:
     """A saved conversation replayed, grouped into turns.
 
     Roles other than user, assistant, note, failure and job are the round
@@ -602,7 +618,10 @@ def thread(messages: list[dict], private: bool = False,
     out = []
     open_turn = False
     last_day = None
-    for m in messages or []:
+    reply_ids = {}
+    if chat_id:
+        reply_ids = {i: rid for i, rid, _, _ in agent_chat_replies.completed(chat_id, messages or [])}
+    for i, m in enumerate(messages or []):
         role = m.get("role")
         content = m.get("content") or ""
         # A day line where the day changes, before whatever is said on the
@@ -650,7 +669,7 @@ def thread(messages: list[dict], private: bool = False,
                 out.append(agent_bubble(name, shown,
                                         m.get("replying_to"),
                                         label=step_label(m) or minutes_label(m),
-                                        at=at))
+                                        at=at, chat_id=chat_id, reply_id=reply_ids.get(i)))
             awaiting = m.get("awaiting")
             if isinstance(awaiting, dict) and awaiting.get("calls"):
                 out.append(approval_bubble(name,

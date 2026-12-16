@@ -535,6 +535,35 @@ def test_yes_on_a_job_steps_question_carries_the_job_on(monkeypatch, job_row):
         "May I send it?")[1]
 
 
+@pytest.mark.parametrize("binding", ["valid", "different agent", "different chat", "missing chat"])
+def test_job_knowledge_resume_rechecks_owner_chat_and_step(monkeypatch, job_row, binding):
+    import agent_evidence
+
+    app, mod, _ = _app(monkeypatch, _asking_turn())
+    s = _job_question(mod)
+    _record_resumes(monkeypatch, mod)
+    row = job_row[0][0]
+    row["chat_id"] = "other-chat" if binding == "different chat" else s.chat_id
+    row["owner_team_chat"] = binding != "missing chat"
+    row["steps"][0]["agent_id"] = "agent-b" if binding == "different agent" else "agent-a"
+    s.pending["ask-job"]["evidence_request"] = {
+        "question": "the assigned task", "prior": ["the original request"], "receipts": []}
+    checked = []
+
+    async def resume(user_email, agent_id, **kwargs):
+        checked.append(agent_evidence.in_panel(EMAIL, "agent-a"))
+        assert not agent_evidence.in_panel(EMAIL, "agent-b")
+        return {"answer": "Private result", "private_sources": True}
+
+    monkeypatch.setattr(mod, "_resume_turn", resume)
+    response = TestClient(app).post("/tasks/agents/chat/approve", headers=_hdr(),
+                                    data={"ask_id": "ask-job", "approved": "yes"})
+    assert response.status_code == 200
+    assert checked == ([True] if binding == "valid" else [])
+    if checked:
+        assert s.messages[-1]["private_sources"]
+
+
 def test_no_on_a_job_steps_question_carries_the_job_on_too(monkeypatch, job_row):
     app, mod, resumed = _app(monkeypatch, _asking_turn())
     got = _record_resumes(monkeypatch, mod)
@@ -621,6 +650,9 @@ def test_an_ordinary_question_never_reaches_the_job_worker(monkeypatch):
     # When it was said rides on every stored message now (2026-10-16); the
     # shape this test pins is everything else.
     assert stored.pop("at", None)
+    assert stored.pop("reply_id") in r.text
+    assert stored.pop("feedback_question") == "email the boss"
+    assert stored.pop("private_sources") is False
     assert stored == {"role": "assistant", "agent_id": "agent-a",
                       "agent_name": "Ada", "content": "Sent it."}
 
