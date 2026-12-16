@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent knowledge</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.5 Inter, system-ui, sans-serif; background:#101113; color:#eceef1 }
+    * { box-sizing:border-box } body { margin:0 } main { max-width:52rem; margin:auto; padding:clamp(1rem,5vw,3rem) }
+    a { color:#b9caff } h1,h2 { line-height:1.2; overflow-wrap:anywhere }
+    .actions,li { display:flex; gap:.65rem; align-items:center; flex-wrap:wrap }
+    button,input,textarea { font:inherit } button { cursor:pointer; padding:.46rem .85rem; color:inherit; background:#252730; border:1px solid #545866; border-radius:.45rem }
+    button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible { outline:2px solid #adc3ff; outline-offset:2px }
+    button:disabled { opacity:.6; cursor:wait } ul { padding:0; list-style:none } li { border-bottom:1px solid #383b45; padding:.8rem 0 }
+    li button { text-align:left; overflow-wrap:anywhere } small,label { color:#c0c4d0 }
+    dialog { max-width:min(42rem,95vw); width:100%; max-height:90vh; background:#191b20; color:inherit; border:1px solid #515563; border-radius:.75rem; padding:1.4rem }
+    dialog::backdrop { background:#0009 } fieldset { border:0; padding:0; margin:0; min-width:0 } label { display:block; margin:.8rem 0 }
+    input,textarea { display:block; width:100%; margin:.3rem 0; background:#111216; color:inherit; border:1px solid #515563; padding:.6rem; border-radius:.4rem }
+    textarea { min-height:10rem; resize:vertical } [role=alert] { color:#ffa9a9 } [hidden] { display:none!important }
+  </style>
+</head>
+<body>
+<main>
+  <a href="/tasks/agents">‹ AI Agents</a>
+  <h1 id="heading">Agent knowledge</h1>
+  <div class="actions">
+    <button id="add-note" disabled>Add note</button>
+    <button id="add-file" disabled>Upload document</button>
+  </div>
+  <p id="status" role="status">Loading sources…</p>
+  <ul id="sources" aria-label="Knowledge sources"></ul>
+</main>
+<dialog aria-labelledby="editor-title">
+  <form id="editor">
+    <h2 id="editor-title">Edit source</h2>
+    <fieldset id="fields">
+      <p id="scope" hidden></p>
+      <label>Title<input id="title" required></label>
+      <label id="file-label">Document<input id="file" type="file" accept=".txt,.md,.pdf,.docx"></label>
+      <label id="text-label">Source text<textarea id="content"></textarea></label>
+      <p id="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit" id="save">Save</button>
+        <button type="button" id="remove">Delete source</button>
+        <button type="button" id="cancel">Close</button>
+      </div>
+    </fieldset>
+  </form>
+</dialog>
+<script>
+  "use strict";
+  const params = new URLSearchParams(location.search);
+  const agent = params.get("agent");
+  const base = "/api/tasks/agents/" + encodeURIComponent(agent || "") + "/knowledge";
+  const $ = id => document.getElementById(id);
+  const dialog = document.querySelector("dialog");
+  let source, kind, selection = 0;
+  async function request(path, method = "GET", data) {
+    const headers = {};
+    const token = localStorage.getItem("token");
+    if (token) headers.Authorization = "Bearer " + token;
+    if (data && !(data instanceof FormData)) {
+      headers["Content-Type"] = "application/json";
+      data = JSON.stringify(data);
+    }
+    const res = await fetch(base + path, {method, headers, body:data});
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(res.status === 409 ? "This source changed. Close and reopen it before saving." :
+        typeof err.detail === "string" ? err.detail : "Request failed (HTTP " + res.status + ").");
+    }
+    return res.status === 204 ? null : res.json();
+  }
+  async function load(message = "") {
+    try {
+      const {sources} = await request("");
+      $("sources").replaceChildren();
+      for (const item of sources) {
+        const row = document.createElement("li");
+        const link = document.createElement("button");
+        link.textContent = item.title;
+        link.onclick = async () => {
+          const ticket = ++selection;
+          try {
+            const detail = await request("/" + encodeURIComponent(item.id));
+            if (selection === ticket) edit(detail.source.kind, detail.source);
+          } catch (e) { if (ticket === selection) $("status").textContent = e.message; }
+        };
+        const meta = document.createElement("small");
+        meta.textContent = item.kind + " · version " + item.version;
+        row.append(link,meta); $("sources").append(row);
+      }
+      $("add-file").disabled = $("add-note").disabled = false;
+      $("status").textContent = message || (sources.length ? "" : "No sources yet.");
+    } catch (e) { $("status").textContent = e.message; }
+  }
+  function edit(type, item = null) {
+    ++selection; kind = type; source = item;
+    $("editor").reset(); $("error").textContent = "";
+    $("editor-title").textContent = item ? "Edit source" : type === "file" ? "Upload document" : "Add note";
+    $("title").value = item?.title || "";
+    $("content").value = item?.text || "";
+    $("file-label").hidden = type !== "file";
+    $("file").required = type === "file" && !item;
+    $("text-label").hidden = type === "file" && !item;
+    $("content").readOnly = type === "file";
+    $("content").required = type !== "file";
+    $("scope").hidden = type !== "correction";
+    $("scope").textContent = item?.scope ? "Applies to " + item.scope : "";
+    $("remove").hidden = !item;
+    dialog.showModal();
+  }
+  $("file").onchange = () => {
+    if (!$("title").value.trim() && $("file").files.length) $("title").value = $("file").files[0].name;
+  };
+  $("add-note").onclick = () => edit("note");
+  $("add-file").onclick = () => edit("file");
+  $("cancel").onclick = () => dialog.close();
+  dialog.oncancel = e => { if ($("fields").disabled) e.preventDefault(); };
+  async function change(remove) {
+    const title = $("title").value.trim(), file = $("file").files[0];
+    const path = source ? "/" + encodeURIComponent(source.id) : "";
+    $("fields").disabled = true;
+    try {
+      if (remove) {
+        await request(path + "?version=" + source.version, "DELETE");
+      } else if (kind === "file") {
+        if (!file) throw new Error("Choose the document to publish.");
+        const form = new FormData();
+        form.append("file", file); form.append("title",title);
+        if (source) form.append("version",String(source.version));
+        await request(path + "/upload", source ? "PUT" : "POST", form);
+      } else {
+        await request(path, source ? "PUT" : "POST", {title, text:$("content").value, version:source?.version});
+      }
+      dialog.close(); await load(remove ? "Source deleted." : "Source saved.");
+    } catch (e) { $("error").textContent = e.message; }
+    finally { $("fields").disabled = false; }
+  }
+  $("editor").onsubmit = e => { e.preventDefault(); change(false); };
+  $("remove").onclick = () => { if (confirm("Delete this source from the agent’s knowledge?")) change(true); };
+  $("heading").textContent = params.get("name") ? params.get("name") + " · Knowledge" : "Agent knowledge";
+  if (agent) load(); else $("status").textContent = "Open Knowledge from your agent’s card.";
+</script>
+</body>
+</html>

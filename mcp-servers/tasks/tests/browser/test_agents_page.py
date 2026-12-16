@@ -1681,6 +1681,16 @@ def test_save_is_on_screen_with_the_form_open(page):
 MINE = "agent-mine-a1b2"
 MEM_URL = "**/api/tasks/agents/" + MINE + "/memory"
 
+def test_owner_can_open_knowledge_for_the_selected_agent(page):
+    from urllib.parse import parse_qs, urlsplit
+
+    card = page.locator('#my-agents [data-agent-id="' + MINE + '"]')
+    link = card.get_by_role("link", name="Knowledge", exact=True)
+    assert link.count() == 1
+    target = urlsplit(link.get_attribute("href"))
+    assert target.path == "/tasks/static/agent-knowledge.html"
+    assert parse_qs(target.query)["agent"] == [MINE]
+
 
 def _memory_counts(page, counts):
     """Re-answer the counts poll, then make the page ask again."""

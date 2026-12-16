@@ -1598,6 +1598,9 @@
         (mine
           ? '<div class="card-memory" data-memory-for="' + esc(m.id) + '">'
             + '<span class="memory-count"></span>'
+            + '<a class="link-btn" href="/tasks/static/agent-knowledge.html?agent='
+            + encodeURIComponent(m.id) + '&amp;name=' + encodeURIComponent(m.name || m.id)
+            + '">Knowledge</a>'
             + '<button class="link-btn" type="button" data-act="memory" '
             + 'aria-expanded="false">Show</button>'
             + '<div class="memory-list" hidden></div>'

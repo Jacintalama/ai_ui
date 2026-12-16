@@ -43,6 +43,23 @@ defaults:
     working-directory: mcp-servers/tasks
 
 jobs:
+  agent-knowledge:
+    name: Agent knowledge end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography httpx beautifulsoup4 playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: bash scripts/dev_up.sh up
+      - run: python scripts/dev_knowledge_e2e.py
+
   unit:
     name: unit (no database)
     runs-on: ubuntu-latest
