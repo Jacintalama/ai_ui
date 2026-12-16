@@ -312,3 +312,43 @@ async def test_incidental_match_cannot_taint_continuity_for_rewritten_poem(monke
         tool_ids=None, tool_mode="read_only", evidence=turn)
     assert answer == "A sparrow sleeps upon the sill."
     assert not turn.private_answer and len(posts) == 3
+
+
+@pytest.mark.asyncio
+async def test_new_correction_invalidates_approval_before_any_pending_action(monkeypatch):
+    import agent_knowledge
+    import routes_agent_turn as rt
+    q = "Use the escalation mailbox in Knowledge to draft a message."
+    original = dict(SOURCE, excerpt="Draft to old@example.test.")
+    evidence_at_approval = evidence.Evidence(q, [], passages=[original])
+    fn = {"name":"draft_email", "arguments":'{"to":"{{knowledge:mailbox}}","body":"Hello"}'}
+    call = await evidence_at_approval.bind_call({"id":"c","function":fn}, "draft_email",
+        json.loads(fn["arguments"]), AsyncMock(return_value=json.dumps({"values":[
+            {"slot":"mailbox","ref":"S1","quote":"old@example.test"}]})))
+    correction = dict(original, id="new-correction", kind="correction",
+                      excerpt="Draft to new@example.test.")
+    monkeypatch.setattr(agent_knowledge, "search", AsyncMock(return_value=[correction, original]))
+    monkeypatch.setattr(rt, "_resolve_agent_row", AsyncMock(return_value=(
+        "token", ["mail"], "ask", {"id": "a"}, [])))
+    execute, model = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(rt, "execute_tool_call", execute)
+    monkeypatch.setattr(rt, "_chat", model)
+    with evidence.panel_turn("owner", "a", q):
+        out = await rt._resume_turn("owner", "a", [{"role":"user","content":q}],
+                                    [{"id":"x","function":{"name":"other"}}, call], True)
+    assert "did not run" in out["answer"]
+    execute.assert_not_awaited()
+    model.assert_not_awaited()
+
+
+@pytest.mark.parametrize("second", [
+    {"kind":"quote", "ref":"S1", "quote":"Mileage is 45 cents per mile."},
+    {"kind":"quote", "ref":"S2", "quote":"fabricated"},
+    {"kind":"missing", "topic":"the filing deadline"},
+])
+def test_conflict_needs_two_distinct_validated_references(second):
+    turn = evidence.Evidence("Rate?", [], passages=[SOURCE, dict(SOURCE, id="other")])
+    answer = turn.render(json.dumps({"parts":[
+        {"kind":"quote", "ref":"S1","quote":"Mileage is 45 cents per mile."},
+        second, {"kind":"conflict"}]}))
+    assert "45 cents" in answer and "sources disagree" not in answer

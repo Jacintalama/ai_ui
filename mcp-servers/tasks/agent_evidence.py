@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+import hashlib
 import json
 import logging
 import re
@@ -240,12 +241,25 @@ class Evidence:
             return None
         self.bound_action = True
         fn = dict(call["function"], arguments=json.dumps(_fill_arguments(arguments, replacements)))
-        return dict(call, function=fn, _knowledge_bindings=bindings)
+        return dict(call, function=fn, _knowledge_bindings={
+            "candidate_digest": self.candidate_digest(), "values": bindings})
+
+    def candidate_digest(self):
+        # A new in-scope correction can supersede a selected value without
+        # editing the original row. Authenticate the whole retrieval snapshot.
+        keys = sorted((r["id"], r["version"], r["location"]) for r in self.passages)
+        return hashlib.sha256(json.dumps(keys).encode()).hexdigest()
 
     def current_bindings(self, bindings):
-        return all(any(row["id"] == bind["id"] and row["version"] == bind["version"]
-                       and row["location"] == bind["location"] and bind["value"] in row["excerpt"]
-                       for row in self.passages) for bind in bindings)
+        if (not isinstance(bindings, dict) or self.unavailable or
+                bindings.get("candidate_digest") != self.candidate_digest()):
+            return False
+        values = bindings.get("values")
+        return isinstance(values, list) and bool(values) and all(
+            isinstance(bind, dict) and isinstance(bind.get("value"), str) and
+            any(row["id"] == bind.get("id") and row["version"] == bind.get("version")
+                and row["location"] == bind.get("location") and bind["value"] in row["excerpt"]
+                for row in self.passages) for bind in values)
 
     def pending(self):
         # Re-retrieve current library versions on resume. Only earlier user
@@ -274,6 +288,7 @@ class Evidence:
         self.general_only = bool(isinstance(parts, list) and parts and all(
             isinstance(p, dict) and p.get("kind") in ("draft", "general") for p in parts))
         lines = [LOOKUP_FAILED] if self.unavailable else []
+        cited = set()
         for part in parts[:32] if isinstance(parts, list) else []:
             if not isinstance(part, dict):
                 continue
@@ -289,6 +304,7 @@ class Evidence:
                         self.private_answer = True
                         label += f' · v{row["version"]} · {row["location"]} · {row["id"]}'
                     lines.append(f'“{quote}” ({label})')
+                    cited.add(key)
                 else:
                     lines.append(UNKNOWN)
             elif kind == "general" and isinstance(part.get("text"), str):
@@ -304,6 +320,6 @@ class Evidence:
                     self.private_answer = True
                 lines.append(f"I couldn't verify {topic.strip()}." if isinstance(topic, str)
                              and topic.strip() else UNKNOWN)
-            elif kind == "conflict":
+            elif kind == "conflict" and len(cited) >= 2:
                 lines.append("The sources disagree. Which one should I follow?")
         return "\n\n".join(dict.fromkeys(lines)) or UNKNOWN

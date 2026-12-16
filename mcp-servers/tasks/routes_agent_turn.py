@@ -691,6 +691,17 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
     evidence = await agent_evidence.for_turn(user_email, agent_id)
     if evidence:
         evidence.read_user_input(convo)
+    # Check the whole batch before doing any work. A newly published
+    # correction invalidates the old approval even if its original passage
+    # still exists. Running a new planner here could silently retry a write.
+    if approved and any(isinstance(c, dict) and "_knowledge_bindings" in c and
+                        (not evidence or not evidence.current_bindings(c["_knowledge_bindings"]))
+                        for c in calls):
+        answer = ("I couldn't verify the same Knowledge sources used for this approval. "
+                  "I did not run the pending actions. Ask again to review the current values.")
+        if evidence and evidence.unavailable:
+            answer = agent_evidence.LOOKUP_FAILED + " " + answer
+        return {"answer": answer, "notes": []}
     for call in calls:
         call = call if isinstance(call, dict) else {}
         fn = call.get("function")
@@ -701,11 +712,7 @@ async def _resume_turn(user_email: str, agent_id: str, conversation: list[dict],
         bindings = call.get("_knowledge_bindings")
         if bindings and evidence:
             evidence.bound_action = True
-        if approved and bindings and (not evidence or not evidence.current_bindings(bindings)):
-            result = "The Knowledge value has changed or is unavailable. The operation was not run."
-            if receipt:
-                receipt.refused(result)
-        elif approved:
+        if approved:
             # tools, not anything the caller sent: same rule as the turn
             # endpoint, and the reason execute_tool_call takes this argument.
             # agent_id goes with it so a tool that acts as the agent still
