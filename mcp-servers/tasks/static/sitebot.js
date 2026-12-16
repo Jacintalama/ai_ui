@@ -167,7 +167,11 @@
     var form = el("form", "lead");
     form.noValidate = true;
     form.setAttribute("aria-label", "Leave your details");
-    form.appendChild(el("p", "lt", "Leave your details and " + who + " will get back to you."));
+    var formTitle = el("p", "lt", "Leave your details and " + who + " will get back to you.");
+    form.appendChild(formTitle);
+    // A webhook action of the owner's borrows this same form: its name on
+    // top, and what is typed goes to that action instead of the leads.
+    var acting = null;
     function field(label, tag, type, max, auto) {
       var l = el("label", "", label);
       var f = el(tag, "in");
@@ -221,7 +225,13 @@
     if (opts.greeting) say("assistant", opts.greeting);
     chat.forEach(function (t) { say(t.role, t.content); });
 
-    function showForm(on) {
+    function showForm(on, action) {
+      if (on) {
+        acting = action || null;
+        formTitle.textContent = acting ? acting.name + ": leave your details"
+          : "Leave your details and " + who + " will get back to you.";
+        form.setAttribute("aria-label", acting ? acting.name : "Leave your details");
+      }
       box.classList.toggle("form", on);
       err.textContent = "";
       if (on) {
@@ -247,6 +257,19 @@
       log.appendChild(o);
       log.scrollTop = log.scrollHeight;
     }
+    function offerAction(action) {
+      if (!opts.act || !action || !action.id) return;
+      var old = log.querySelector(".offer");
+      if (old) old.remove();
+      var o = el("div", "offer");
+      var b = el("button", "send", String(action.name || "Continue").slice(0, 60));
+      b.type = "button";
+      b.style.background = colour;
+      b.addEventListener("click", function () { showForm(true, action); });
+      o.appendChild(b);
+      log.appendChild(o);
+      log.scrollTop = log.scrollHeight;
+    }
     if (details) details.addEventListener("click", function () { showForm(true); });
     back.addEventListener("click", function () { showForm(false); });
 
@@ -264,12 +287,17 @@
       err.textContent = "";
       post.disabled = true;
       post.textContent = "Sending…";
-      Promise.resolve().then(function () { return opts.lead(data); }).then(function (d) {
-        leadSent = true;
-        try { sessionStorage.setItem(store + ":lead", "1"); } catch (x) { /* private mode */ }
+      var action = acting;
+      Promise.resolve().then(function () {
+        return action ? opts.act(action.id, data) : opts.lead(data);
+      }).then(function (d) {
+        if (!action) {
+          leadSent = true;
+          try { sessionStorage.setItem(store + ":lead", "1"); } catch (x) { /* private mode */ }
+          if (details) details.remove();
+        }
         var o = log.querySelector(".offer");
         if (o) o.remove();
-        if (details) details.remove();
         [fName, fEmail, fPhone, fNote].forEach(function (f) { f.value = ""; });
         showForm(false);
         say("assistant", String((d && d.thanks) || ("Thanks! " + who + " will get back to you.")));
@@ -319,7 +347,8 @@
         chat.push({ role: "assistant", content: text });
         say("assistant", text);
         keep();
-        if (a.offer_contact) offer();
+        if (a.action) offerAction(a.action);
+        else if (a.offer_contact) offer();
         send.disabled = false;
         input.focus();
       });
@@ -352,17 +381,21 @@
         body: JSON.stringify({ messages: messages, chat: (ctx && ctx.chat) || "", page: here() })
       }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
         .then(function (d) {
-          return { answer: String((d && d.answer) || ""), offer_contact: !!(d && d.offer_contact) };
+          var act = d && d.action && typeof d.action.id === "string"
+            ? { id: d.action.id, name: String(d.action.name || "") } : null;
+          return { answer: String((d && d.answer) || ""), offer_contact: !!(d && d.offer_contact),
+                   action: act };
         });
     };
   }
 
   function remoteLead(api, key) {
-    return function (data) {
+    return function (data, aid) {
       var body = {};
       for (var k in data) if (Object.prototype.hasOwnProperty.call(data, k)) body[k] = data[k];
       body.page = here();
-      return fetch(api + "/api/tasks/sitebot/" + encodeURIComponent(key) + "/lead", {
+      var where = aid ? "/action/" + encodeURIComponent(aid) : "/lead";
+      return fetch(api + "/api/tasks/sitebot/" + encodeURIComponent(key) + where, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
       }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (d) {
@@ -387,7 +420,8 @@
         if (!c) return;   // off, or not this site: show nothing at all
         mount({ key: key, name: c.name, greeting: c.greeting, colour: c.colour,
                 notice: c.notice || "", leads: !!c.leads,
-                ask: remote(api, key), lead: remoteLead(api, key) });
+                ask: remote(api, key), lead: remoteLead(api, key),
+                act: function (aid, data) { return remoteLead(api, key)(data, aid); } });
       })
       .catch(function () { /* the site keeps working without it */ });
   }
