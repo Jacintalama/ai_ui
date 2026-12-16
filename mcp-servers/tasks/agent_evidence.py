@@ -141,7 +141,7 @@ class Evidence:
 
     def render(self, response):
         refs = self.references()
-        raw = response.strip()
+        raw = response.strip() if isinstance(response, str) else ""
         if raw.startswith("```") and raw.endswith("```"):
             raw = raw.partition("\n")[2][:-3]
         try:

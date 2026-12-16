@@ -191,3 +191,16 @@ def test_authenticated_panel_loads_only_the_speaking_agents_sources(monkeypatch)
         body = client.get("/tasks/agents/chat/stream", headers=_hdr()).raise_for_status().text
         assert all(name + " private phrase" in body for name in ("agent-a", "agent-m"))
     assert [args.args[1] for args in search.await_args_list] == ["agent-a", "agent-m"] * 2
+
+
+@pytest.mark.asyncio
+async def test_tool_quotation_keeps_its_original_punctuation(monkeypatch):
+    import routes_agent_turn as rt
+    from datetime import datetime, timezone
+    answer = "“Issue ABC-81 — closed” (tracker)"
+    monkeypatch.setattr(rt, "_run_turn", AsyncMock(return_value={"answer": answer}))
+    monkeypatch.setattr(rt.agent_memory, "recall_block", AsyncMock(return_value=""))
+    with evidence.panel_turn("owner", "a", "What's the ticket status?"):
+        out = await rt._turn_for("owner", {"id": "a", "name": "Ada"}, [],
+                                 now=datetime.now(timezone.utc))
+    assert out["answer"] == answer

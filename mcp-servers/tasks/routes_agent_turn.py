@@ -1621,7 +1621,10 @@ async def _turn_for(user_email: str, agent: dict, messages: list[dict],
     out = dict(out)  # Defensive copy: caller must never get a shared dict modified
     # Scrubbed, not requested: the brief forbids long dashes and the model
     # used one in 25 of 36 replies anyway.
-    if not out.get("private_sources"):
+    # The answer renderer has already selected verbatim source text here.
+    # Cleaning punctuation would also change quotes from an attachment or
+    # tool when this turn happened to have no durable library match.
+    if not agent_evidence.in_panel(user_email, agent["id"]):
         out["answer"] = agent_routing.scrub_long_dashes(
             agent_routing.strip_leading_labels(out.get("answer"), names))
     out["agent"] = {"id": agent["id"], "name": agent.get("name") or agent["id"]}
