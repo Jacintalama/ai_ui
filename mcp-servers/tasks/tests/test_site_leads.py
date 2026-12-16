@@ -368,7 +368,7 @@ OWNER = {"X-User-Email": "owner@example.com"}
 def test_the_ask_passes_the_tab_id_and_the_cleaned_page(client, monkeypatch):
     seen = []
 
-    async def reply(bot, messages, key=None, page=""):
+    async def reply(bot, messages, key=None, page="", **kw):
         seen.append((key, page))
         return {"answer": "7am.", "offer_contact": False}
     monkeypatch.setattr(bots, "reply", reply)

@@ -13,7 +13,10 @@ Pure parts (prompts, cleaning a visitor's chat, the domain check) do no I/O;
 """
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import logging
+import random
 import re
 import secrets
 import uuid
@@ -27,6 +30,12 @@ logger = logging.getLogger(__name__)
 
 MAX_BOTS = 10
 DAILY_CAP = 200
+#: The owner's preview answers a day, counted apart from the visitors'
+#: DAILY_CAP so trying it never uses up a visitor's answer.
+PREVIEW_CAP = 50
+#: One visitor's answers per chatbot per clock hour, so one person (or one
+#: script) cannot spend the whole DAILY_CAP (design doc, P3).
+VISITOR_HOURLY = 20
 MAX_MESSAGE = 1_000
 MAX_TURNS = 10
 MAX_FACTS = 12_000
@@ -52,6 +61,14 @@ WANTS_CONTACT = re.compile(
     r"\b(a|an|free)\s+(quote|estimate)\b|\b(speak|talk)\s+(to|with)\s+(a|someone|somebody|"
     r"a\s+person|a\s+human|the\s+owner|staff)\b|\bleave\s+(my|your)\s+(details|number|email)\b",
     re.I)
+#: This visitor has had VISITOR_HOURLY answers this hour. Said to the visitor.
+VISITOR_RESTING = ("You have asked a lot of questions in a short time, so I need a "
+                   "short break. Please try again in a little while, or use the "
+                   "contact details on this site.")
+#: The preview's own limit is spent. Said to the OWNER, on our page.
+PREVIEW_RESTING = (f"You have tried the preview {PREVIEW_CAP} times today, its daily "
+                   "limit. It works again tomorrow. Visitors on your site are not "
+                   "affected: their answers are counted separately.")
 
 
 class Refused(Exception):
@@ -219,6 +236,36 @@ def read_marks(reply: str) -> tuple[str, bool, bool]:
 
 def wants_contact(question: str) -> bool:
     return bool(WANTS_CONTACT.search(question or ""))
+
+
+def _ip(value: str) -> str:
+    try:
+        return str(ipaddress.ip_address((value or "").strip()))
+    except ValueError:
+        return ""
+
+
+def visitor_address(headers, peer: str | None) -> str:
+    """The visitor's address. Cloudflare puts it in CF-Connecting-IP on every
+    request it passes on; without it, the first X-Forwarded-For hop; last,
+    the connection's own peer. Only a well-formed address counts.
+
+    Behind Caddy and the gateway the peer is a container, so without either
+    header every visitor would share one count. A request that reaches the
+    server without Cloudflare can fake both headers; the daily cap still
+    bounds that."""
+    got = _ip(headers.get("cf-connecting-ip") or "")
+    if not got:
+        got = _ip((headers.get("x-forwarded-for") or "").split(",")[0])
+    return got or _ip(peer or "")
+
+
+def address_key(bot_id: str, address: str) -> str:
+    """What is stored: a hash of the chatbot and the address, never the
+    address. Empty when there is no address to count."""
+    if not address:
+        return ""
+    return hashlib.sha256(f"{bot_id}|{address}".encode()).hexdigest()[:32]
 
 
 def name_from(pages: list, url: str) -> str:
@@ -450,18 +497,57 @@ async def _record(bid: str, visitor_key: str, question: str, reply: str,
     await site_leads.record_turn(bid, visitor_key, question, reply, unsure, page)
 
 
-async def reply(bot: dict, messages, visitor_key: str | None = None,
-                page: str = "") -> dict:
-    """{"answer", "offer_contact"} for a visitor. Never raises: what goes
-    wrong is a sentence the visitor can act on. With a visitor_key and the
-    owner keeping chats, the turn is kept for the owner."""
+async def _spend_preview(bid: str) -> bool:
+    """Count one of the owner's preview answers against PREVIEW_CAP, apart
+    from the visitors' daily_cap, in one statement like _spend_one."""
+    rows = await _run(
+        "UPDATE tasks.site_chatbot SET preview_answers = CASE WHEN preview_day = "
+        "current_date THEN preview_answers + 1 ELSE 1 END, preview_day = current_date "
+        "WHERE id = :i AND (preview_day <> current_date OR preview_answers < :cap) "
+        "RETURNING preview_answers",
+        {"i": bid, "cap": PREVIEW_CAP})
+    return bool(rows)
+
+
+async def _spend_visitor(bid: str, visitor: str) -> bool:
+    """Count one answer for this visitor this hour, against VISITOR_HOURLY,
+    in one statement so two tabs cannot both take the last one. Now and then
+    it also deletes counts older than a day."""
+    if random.random() < 0.02:
+        await _run("DELETE FROM tasks.site_chatbot_visitor WHERE hour < now() - interval '1 day'", {})
+    rows = await _run(
+        "INSERT INTO tasks.site_chatbot_visitor AS v (bot_id, visitor, hour, answers) "
+        "VALUES (CAST(:i AS uuid), :v, date_trunc('hour', now()), 1) "
+        "ON CONFLICT (bot_id, visitor, hour) DO UPDATE SET answers = v.answers + 1 "
+        "WHERE v.answers < :cap RETURNING v.answers",
+        {"i": bid, "v": visitor, "cap": VISITOR_HOURLY})
+    return bool(rows)
+
+
+async def reply(bot: dict, messages, visitor_key: str | None = None, page: str = "",
+                *, preview: bool = False, visitor: str = "") -> dict:
+    """{"answer", "offer_contact"} for a visitor, or for the owner trying the
+    preview. Never raises: what goes wrong is a sentence the reader can act on.
+    With a visitor_key (the bubble's chat) and the owner keeping chats, the
+    turn is kept for the owner.
+
+    `visitor` (address_key) is given for a browser on the owner's site: that
+    visitor's hourly limit is spent first, so one visitor past it cannot use
+    up the chatbot's day. The webhook is the owner's own server and has none.
+    The preview has its own daily limit and never spends the visitors'."""
     leads = bool(bot.get("collect_leads", True))
     chat = clean_chat(messages)
     if not chat:
         return {"answer": EMPTY, "offer_contact": False}
-    if not await _spend_one(bot["id"]):
-        # The form needs no model, so a resting chat can still take a lead.
-        return {"answer": RESTING, "offer_contact": leads}
+    if preview:
+        if not await _spend_preview(bot["id"]):
+            return {"answer": PREVIEW_RESTING, "offer_contact": False}
+    else:
+        if visitor and not await _spend_visitor(bot["id"], visitor):
+            return {"answer": VISITOR_RESTING, "offer_contact": leads}
+        if not await _spend_one(bot["id"]):
+            # The form needs no model, so a resting chat can still take a lead.
+            return {"answer": RESTING, "offer_contact": leads}
     try:
         raw = await _complete([{"role": "system", "content": answer_prompt(bot)}] + chat,
                               await _token_for(bot["user_email"]), ANSWER_TIMEOUT_S)
@@ -482,6 +568,6 @@ async def reply(bot: dict, messages, visitor_key: str | None = None,
     return {"answer": text_, "offer_contact": leads and (unsure or contact)}
 
 
-async def answer(bot: dict, messages) -> str:
-    """The reply as text alone: the preview's and the webhook's."""
-    return (await reply(bot, messages))["answer"]
+async def answer(bot: dict, messages, *, preview: bool = False, visitor: str = "") -> str:
+    """The reply as text alone: the webhook's."""
+    return (await reply(bot, messages, preview=preview, visitor=visitor))["answer"]
