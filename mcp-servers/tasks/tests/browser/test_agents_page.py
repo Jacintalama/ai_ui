@@ -2375,29 +2375,75 @@ def _edit(page, agent_id="agent-mine-a1b2"):
     page.wait_for_selector("#agent-form", state="visible")
 
 
-def test_the_edit_form_holds_the_embed_code_and_the_actions(page):
+def _advanced(page):
+    page.get_by_role("tab", name="Advanced").click()
+
+
+# Owner, 2026-12-17: "add in here on the other side [of Edit agent] an
+# advance part, for the webhook and the integration in their own website".
+
+def test_edit_opens_on_the_agent_and_advanced_holds_the_website(page):
     _with_site(page)
     _edit(page)
+    agent_tab = page.get_by_role("tab", name="Edit agent")
+    assert agent_tab.get_attribute("aria-selected") == "true"
+    assert page.locator("#agent-name").is_visible()
+    assert page.locator("#form-site").is_hidden()
+    _advanced(page)
+    assert page.get_by_role("tab", name="Advanced").get_attribute("aria-selected") == "true"
+    assert page.locator("#agent-name").is_hidden()
+    assert page.locator("#form-site").is_visible()
+    agent_tab.click()
+    assert page.locator("#agent-name").is_visible()
+    assert page.locator("#form-site").is_hidden()
+
+
+def test_the_tabs_move_with_the_arrow_keys(page):
+    _edit(page)
+    page.get_by_role("tab", name="Edit agent").focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement.textContent") == "Advanced"
+    assert page.locator("#form-advanced").is_visible()
+    page.keyboard.press("ArrowLeft")
+    assert page.locator("#form-main").is_visible()
+
+
+def test_edit_always_opens_on_the_agent_tab(page):
+    _edit(page)
+    _advanced(page)
+    page.locator("#agent-cancel").click()
+    _edit(page, "agent-mine-second-c5d6")
+    assert page.locator("#agent-name").is_visible()
+    assert page.locator("#form-advanced").is_hidden()
+
+
+def test_advanced_holds_the_embed_code_the_actions_and_the_webhook(page):
+    _with_site(page)
+    _edit(page)
+    _advanced(page)
     block = page.locator("#form-site")
-    assert block.is_visible()
     code = page.input_value("#form-site-code")
     assert code == ('<script src="http://127.0.0.1:%s/tasks/static/sitebot.js" '
                     'data-key="sb_pub" async></script>' % page.url.split(":")[2].split("/")[0])
+    assert page.input_value("#form-site-hookurl").endswith("/api/tasks/sitebot/hook/sbh_secret")
     assert "Our services (shows a list)" in block.inner_text()
     assert block.locator("b b").count() == 0          # a hostile site name stays text
     block.get_by_role("button", name="Add or change actions").click()
     assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=actions")
 
 
-def test_new_agent_has_no_website_part(page):
+def test_new_agent_has_no_tabs_and_no_website_part(page):
     _with_site(page)
     page.locator("#new-agent").click()
     page.wait_for_selector("#agent-form", state="visible")
+    assert page.locator("#form-tabs").is_hidden()
+    assert page.locator("#form-title").is_visible()
     assert page.locator("#form-site").is_hidden()
 
 
-def test_an_agent_with_no_website_is_put_on_one_from_the_edit_form(page):
+def test_an_agent_with_no_website_is_put_on_one_from_advanced(page):
     _edit(page, "agent-mine-second-c5d6")
+    _advanced(page)
     block = page.locator("#form-site")
     block.get_by_role("button", name="Put on my website").click()        # empty: nothing sent
     assert [x for x in page.sent if "sitebots" in x["url"]] == []
@@ -2415,5 +2461,6 @@ def test_edit_opened_from_the_address_shows_the_website_once_it_loads(page):
     page.sitebots.append(dict(SITEBOT))
     page.goto(page.url.split("?")[0] + "?edit=agent-mine-a1b2&bare=1")
     page.wait_for_selector("#agent-form", state="visible")
+    _advanced(page)
     page.wait_for_selector("#form-site-code")
     assert 'data-key="sb_pub"' in page.input_value("#form-site-code")
