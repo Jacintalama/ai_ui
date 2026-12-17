@@ -259,3 +259,46 @@ def test_the_owner_routes_are_scoped_to_their_chatbot(monkeypatch):
     assert ok.status_code == 200 and ok.json()["actions"][0]["name"] == "Our services"
     other = c.get(f"/api/tasks/sitebots/{BOT['id']}/actions", headers={"X-User-Email": "else@example.com"})
     assert other.status_code == 404
+
+
+# --- saved webhooks (2026-12-17) --------------------------------------------------
+
+SAVED = "6f1c2d3e-0000-4000-8000-0000000000b1"
+
+
+def test_a_webhook_action_may_name_a_saved_webhook_instead_of_an_address():
+    got = acts.clean({"kind": "webhook", "name": "Book", "webhook_id": SAVED})
+    assert got["webhook_id"] == SAVED and "url" not in got
+    with pytest.raises(acts.Invalid, match="webhook"):
+        acts.clean({"kind": "webhook", "name": "Book"})
+    with pytest.raises(acts.Invalid, match="webhook"):
+        acts.clean({"kind": "webhook", "name": "Book", "webhook_id": "not-an-id"})
+
+
+def test_a_webhook_choice_can_be_cleared_on_other_kinds():
+    assert acts.clean({"kind": "list", "name": "x", "rows": "a", "webhook_id": ""})["webhook_id"] is None
+
+
+def test_an_instruction_is_kept_on_one_line_and_capped():
+    got = acts.clean({"kind": "lead", "name": "x", "instruction": " Ask  for\nthe date "})
+    assert got["instruction"] == "Ask for the date"
+    with pytest.raises(acts.Invalid, match=str(acts.MAX_INSTRUCTION)):
+        acts.clean({"kind": "lead", "name": "x", "instruction": "y" * (acts.MAX_INSTRUCTION + 1)})
+
+
+async def test_an_action_cannot_point_at_someone_elses_webhook(monkeypatch):
+    import site_webhooks
+
+    async def owned(email, bid, wid):
+        return False
+    ran = []
+
+    async def run(sql, params):
+        ran.append(sql)
+        return []
+    monkeypatch.setattr(site_webhooks, "owned", owned)
+    monkeypatch.setattr(bots, "_run", run)
+    with pytest.raises(acts.Invalid, match="Pick one of this chatbot's webhooks"):
+        await acts.add("owner@example.com", BOT["id"],
+                       {"kind": "webhook", "name": "Book", "webhook_id": SAVED})
+    assert ran == []
