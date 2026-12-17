@@ -182,6 +182,7 @@ def page(browser, tmp_path):
 
     sent = []
     sitebots = []
+    webhooks = []
 
     def route(r):
         url = r.request.url
@@ -212,7 +213,26 @@ def page(browser, tmp_path):
         # something the user did, and is recorded.
         elif "/api/tasks/sitebots" in url and r.request.method == "GET":
             body = ({"actions": ACTIONS} if url.endswith("/actions")
+                    else {"webhooks": list(webhooks)} if url.endswith("/webhooks")
                     else {"bots": list(sitebots)})
+        # Saved webhooks (2026-12-17): every change is something the user did.
+        elif "/webhooks" in url:
+            sent.append({"url": url, "method": r.request.method, "body": r.request.post_data})
+            wid = url.split("/webhooks/")[1].split("/")[0] if "/webhooks/" in url else ""
+            if url.endswith("/test"):
+                body = {"said": "Sent. Your server answered 200."}
+            elif r.request.method == "POST":
+                webhooks.append(dict(json.loads(r.request.post_data), id="hook-%d" % len(webhooks),
+                                     secret="sbw_x", used_by=0))
+                body = webhooks[-1]
+            elif r.request.method == "PATCH":
+                hit = [w for w in webhooks if w["id"] == wid][0]
+                hit.update(json.loads(r.request.post_data))
+                body = hit
+            else:
+                gone = [w for w in webhooks if w["id"] == wid][0]
+                webhooks.remove(gone)
+                body = {"deleted": True, "used_by": gone["used_by"]}
         elif url.endswith("/api/tasks/sitebots") and r.request.method == "POST":
             made = json.loads(r.request.post_data)
             sent.append({"url": url, "method": "POST", "body": r.request.post_data})
@@ -244,6 +264,7 @@ def page(browser, tmp_path):
     pg.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
     pg.sent = sent
     pg.sitebots = sitebots
+    pg.webhooks = webhooks
     yield pg
     pg.close()
     srv.shutdown()
@@ -2464,3 +2485,71 @@ def test_edit_opened_from_the_address_shows_the_website_once_it_loads(page):
     _advanced(page)
     page.wait_for_selector("#form-site-code")
     assert 'data-key="sb_pub"' in page.input_value("#form-site-code")
+
+
+# --- saved webhooks on the Advanced tab (2026-12-17) ------------------------------
+# Owner: "they can add multiple webhooks, name and rename them".
+
+HOOK = {"id": "hook-orders", "name": "Orders (n8n)", "url": "https://hooks.n8n.example/orders",
+        "secret": "sbw_x", "used_by": 2}
+
+
+def _hooks_tab(page, *hooks):
+    page.webhooks.extend(dict(h) for h in hooks)
+    _with_site(page)
+    _edit(page)
+    _advanced(page)
+    return page.locator("#form-hooks-card")
+
+
+def test_a_webhook_is_added_with_a_name_and_an_address(page):
+    card = _hooks_tab(page)
+    assert "None yet" in card.inner_text()
+    card.get_by_role("button", name="+ Add webhook").click()
+    page.locator("#wh-save").click()                       # empty: nothing sent
+    assert [x for x in page.sent if "/webhooks" in x["url"]] == []
+    page.fill("#wh-name", "Orders (n8n)")
+    page.fill("#wh-url", "https://hooks.n8n.example/orders")
+    page.locator("#wh-save").click()
+    page.wait_for_selector('#form-hooks li:has-text("Orders (n8n)")')
+    made = [x for x in page.sent if x["url"].endswith("/webhooks")]
+    assert json.loads(made[0]["body"]) == {"name": "Orders (n8n)",
+                                           "url": "https://hooks.n8n.example/orders"}
+    assert "hooks.n8n.example" in card.inner_text()
+
+
+def test_rename_shows_the_new_name_without_a_reload(page):
+    card = _hooks_tab(page, HOOK)
+    row = card.locator('li[data-wid="hook-orders"]')
+    row.get_by_role("button", name="Rename").click()
+    page.fill("#wh-rename", "Orders")
+    row.get_by_role("button", name="Save").click()
+    page.wait_for_selector('#form-hooks li[data-wid="hook-orders"] .wh-name:text-is("Orders")')
+    patched = [x for x in page.sent if x["method"] == "PATCH"]
+    assert json.loads(patched[0]["body"]) == {"name": "Orders"}
+    assert page.locator("#form-advanced").is_visible()       # still on Advanced
+
+
+def test_deleting_a_used_webhook_asks_first(page):
+    card = _hooks_tab(page, HOOK)
+    said = []
+    page.once("dialog", lambda d: (said.append(d.message), d.dismiss()))
+    card.locator('li[data-wid="hook-orders"]').get_by_role("button", name="Delete").click()
+    assert "2 actions use it" in said[0]
+    assert [x for x in page.sent if x["method"] == "DELETE"] == []
+    page.once("dialog", lambda d: d.accept())
+    card.locator('li[data-wid="hook-orders"]').get_by_role("button", name="Delete").click()
+    page.wait_for_selector('#form-hooks li[data-wid="hook-orders"]', state="detached")
+    assert len([x for x in page.sent if x["method"] == "DELETE"]) == 1
+
+
+def test_test_shows_what_the_server_answered(page):
+    card = _hooks_tab(page, HOOK)
+    card.locator('li[data-wid="hook-orders"]').get_by_role("button", name="Test").click()
+    page.wait_for_selector('#wh-say:has-text("Sent. Your server answered 200.")')
+
+
+def test_the_developers_address_is_in_the_webhooks_card(page):
+    card = _hooks_tab(page)
+    assert card.locator("#form-site-hookurl").input_value().endswith(
+        "/api/tasks/sitebot/hook/sbh_secret")

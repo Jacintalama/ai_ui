@@ -21,11 +21,18 @@ The owner, signed in:
     DELETE /api/tasks/sitebots/{id}/leads/{lid}
     GET    /api/tasks/sitebots/{id}/activity          30 days in numbers, what it was unsure of
     GET    /api/tasks/sitebots/{id}/actions           what it can do for a visitor (site_actions)
-    POST   /api/tasks/sitebots/{id}/actions           {kind, name, use_when, rows?, url?}
-    PATCH  /api/tasks/sitebots/{id}/actions/{aid}     name, use_when, rows, url, enabled
+    POST   /api/tasks/sitebots/{id}/actions           {kind, name, use_when, rows?, url?,
+                                                       webhook_id?, instruction?}
+    PATCH  /api/tasks/sitebots/{id}/actions/{aid}     name, use_when, rows, url, enabled,
+                                                      webhook_id, instruction
     DELETE /api/tasks/sitebots/{id}/actions/{aid}
     POST   /api/tasks/sitebots/{id}/actions/{aid}/try a webhook action's form in the preview:
                                                       checked, never sent
+    GET    /api/tasks/sitebots/{id}/webhooks          saved outgoing webhooks (site_webhooks)
+    POST   /api/tasks/sitebots/{id}/webhooks          {name, url}
+    PATCH  /api/tasks/sitebots/{id}/webhooks/{wid}    name, url (the secret never changes)
+    DELETE /api/tasks/sitebots/{id}/webhooks/{wid}    {deleted, used_by}; its send actions go off
+    POST   /api/tasks/sitebots/{id}/webhooks/{wid}/test  a signed sitebot.test event
 
 A visitor, from the owner's site (public; the key only names the chatbot):
     GET     /api/tasks/sitebot/{key}/config  name, greeting, colour, leads, notice
@@ -51,6 +58,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import site_actions
+import site_webhooks
 import site_chatbot as bots
 import site_leads
 from auth import CurrentUser, current_user
@@ -226,6 +234,62 @@ async def try_action(bid: str, aid: str, body: LeadBody,
         return {"thanks": await site_actions.send(bot, aid, body.model_dump(), preview=True)}
     except site_actions.Invalid as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+# --- saved webhooks (site_webhooks, 2026-12-17) ------------------------------------
+
+def _hook_id(wid: str) -> None:
+    if not bots.is_id(wid):
+        raise HTTPException(status_code=404, detail="That webhook was not found.")
+
+
+@router.get("/sitebots/{bid}/webhooks")
+async def list_webhooks(bid: str, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    return {"webhooks": await site_webhooks.list_for(user.email, bid)}
+
+
+@router.post("/sitebots/{bid}/webhooks")
+async def add_webhook(bid: str, body: dict, user: CurrentUser = Depends(current_user)):
+    await _mine(user.email, bid)
+    try:
+        return await site_webhooks.add(user.email, bid, body)
+    except (site_actions.Invalid, LookupError) as exc:
+        raise _action_error(exc) from None
+
+
+@router.patch("/sitebots/{bid}/webhooks/{wid}")
+async def change_webhook(bid: str, wid: str, body: dict,
+                         user: CurrentUser = Depends(current_user)):
+    _hook_id(wid)
+    await _mine(user.email, bid)
+    try:
+        return await site_webhooks.update(user.email, bid, wid, body)
+    except (site_actions.Invalid, LookupError) as exc:
+        raise _action_error(exc) from None
+
+
+@router.delete("/sitebots/{bid}/webhooks/{wid}")
+async def remove_webhook(bid: str, wid: str, user: CurrentUser = Depends(current_user)):
+    _hook_id(wid)
+    await _mine(user.email, bid)
+    try:
+        used = await site_webhooks.delete(user.email, bid, wid)
+    except LookupError as exc:
+        raise _action_error(exc) from None
+    return {"deleted": True, "used_by": used}
+
+
+@router.post("/sitebots/{bid}/webhooks/{wid}/test")
+async def test_webhook(bid: str, wid: str, user: CurrentUser = Depends(current_user)):
+    _hook_id(wid)
+    if not bots.is_id(bid):
+        raise HTTPException(status_code=404, detail="That chatbot was not found.")
+    await _mine(user.email, bid)
+    try:
+        return {"said": await site_webhooks.test(user.email, bid, wid)}
+    except LookupError as exc:
+        raise _action_error(exc) from None
 
 
 # --- what visitors left, for the owner ---------------------------------------------

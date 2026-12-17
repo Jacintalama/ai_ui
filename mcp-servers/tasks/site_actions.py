@@ -43,12 +43,16 @@ MAX_ROW = 300
 #: Rows shown under one reply; the rest are counted, not dropped silently.
 SHOWN_ROWS = 40
 MAX_URL = 500
+MAX_INSTRUCTION = 500
 #: Sends of one webhook action a day: the bound on a script filling the form.
 SENDS_PER_DAY = 50
 POST_TIMEOUT_S = 10.0
 MAX_REPLY_MESSAGE = 500
 MARK = re.compile(r"\s*\[action:(\d{1,2})\]\s*", re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+PICK_WEBHOOK = "Pick one of this chatbot's webhooks."
 
 
 class Invalid(ValueError):
@@ -102,11 +106,21 @@ def clean(body: dict, *, partial: bool = False) -> dict:
         out["url"] = url
     if "enabled" in body:
         out["enabled"] = bool(body.get("enabled"))
+    if "webhook_id" in body:
+        wid = str(body.get("webhook_id") or "").strip()
+        if wid and not bots.is_id(wid):
+            raise Invalid(PICK_WEBHOOK)
+        out["webhook_id"] = wid or None
+    if "instruction" in body:
+        said = _line(body.get("instruction"), MAX_INSTRUCTION + 1)
+        if len(said) > MAX_INSTRUCTION:
+            raise Invalid(f"Keep the instruction under {MAX_INSTRUCTION} characters.")
+        out["instruction"] = said
     kind = out.get("kind")
     if kind == "list" and not partial and not out.get("rows"):
         raise Invalid("Add the list's rows, one per line.")
-    if kind == "webhook" and not partial and not out.get("url"):
-        raise Invalid("Add the https address the details are sent to.")
+    if kind == "webhook" and not partial and not (out.get("url") or out.get("webhook_id")):
+        raise Invalid("Pick the webhook the details are sent to (an https address).")
     return out
 
 
@@ -165,7 +179,9 @@ def reply_message(data) -> str:
 def shown(row: dict) -> dict:
     """An action as the owner's page sees it."""
     out = {k: row.get(k) for k in ("id", "kind", "name", "use_when", "rows", "url",
-                                   "secret", "enabled", "position")}
+                                   "secret", "enabled", "position", "webhook_id",
+                                   "webhook_name")}
+    out["instruction"] = row.get("instruction") or ""
     out["sent_today"] = row.get("sent_today") or 0
     return out
 
@@ -194,8 +210,14 @@ _post = _post_once
 
 # --- the owner's side --------------------------------------------------------------
 
-_COLS = ("a.id::text AS id, a.kind, a.name, a.use_when, a.rows, a.url, a.secret, a.enabled, "
-         "a.position, CASE WHEN a.sent_day = current_date THEN a.sent ELSE 0 END AS sent_today")
+#: A send goes to the action's saved webhook when it has one (2026-12-17),
+#: else to the address typed into the action before saved webhooks existed.
+_COLS = ("a.id::text AS id, a.kind, a.name, a.use_when, a.rows, "
+         "COALESCE(w.url, a.url) AS url, COALESCE(w.secret, a.secret) AS secret, a.enabled, "
+         "a.position, CASE WHEN a.sent_day = current_date THEN a.sent ELSE 0 END AS sent_today, "
+         "a.webhook_id::text AS webhook_id, w.name AS webhook_name, a.instruction")
+_FROM = ("tasks.site_chatbot_action a LEFT JOIN tasks.site_chatbot_webhook w "
+         "ON w.id = a.webhook_id AND w.bot_id = a.bot_id")
 _MINE = "JOIN tasks.site_chatbot b ON b.id = a.bot_id AND b.user_email = :e"
 
 
@@ -209,36 +231,46 @@ async def check_url(url: str) -> None:
 
 async def list_for(email: str, bid: str) -> list[dict]:
     rows = await bots._run(
-        f"SELECT {_COLS} FROM tasks.site_chatbot_action a {_MINE} "
+        f"SELECT {_COLS} FROM {_FROM} {_MINE} "
         "WHERE a.bot_id = CAST(:b AS UUID) ORDER BY a.position, a.created_at",
         {"e": email, "b": bid})
     return [shown(r) for r in rows]
 
 
+async def _check_webhook(email: str, bid: str, a: dict) -> None:
+    import site_webhooks
+    if a.get("webhook_id") and not await site_webhooks.owned(email, bid, a["webhook_id"]):
+        raise Invalid(PICK_WEBHOOK)
+
+
 async def add(email: str, bid: str, body: dict) -> dict:
     a = clean(body)
+    await _check_webhook(email, bid, a)
     await check_url(a.get("url", ""))
     rows = await bots._run(
         "INSERT INTO tasks.site_chatbot_action AS a (bot_id, kind, name, use_when, rows, url, "
-        "secret, position) SELECT b.id, :k, :n, :w, :r, :u, :s, "
+        "secret, webhook_id, instruction, position) "
+        "SELECT b.id, :k, :n, :w, :r, :u, :s, CAST(:wid AS UUID), :ins, "
         "(SELECT count(*) FROM tasks.site_chatbot_action x WHERE x.bot_id = b.id) "
         "FROM tasks.site_chatbot b WHERE b.id = CAST(:b AS UUID) AND b.user_email = :e "
         "AND (SELECT count(*) FROM tasks.site_chatbot_action x WHERE x.bot_id = b.id) < :most "
-        f"RETURNING {_COLS}",
+        "RETURNING a.id::text AS id",
         {"e": email, "b": bid, "k": a["kind"], "n": a["name"], "w": a["use_when"],
-         "r": a.get("rows", ""), "u": a.get("url", ""),
+         "r": a.get("rows", ""), "u": a.get("url", ""), "wid": a.get("webhook_id"),
+         "ins": a.get("instruction", ""),
          "s": "sbw_" + secrets.token_urlsafe(24) if a["kind"] == "webhook" else "",
          "most": MAX_ACTIONS})
     if not rows:
         if not await bots.get(email, bid):
             raise LookupError("That chatbot was not found.")
         raise Invalid(f"A chatbot can have at most {MAX_ACTIONS} actions.")
-    return shown(rows[0])
+    return [x for x in await list_for(email, bid) if x["id"] == rows[0]["id"]][0]
 
 
 async def update(email: str, bid: str, aid: str, body: dict) -> dict:
     a = clean(body, partial=True)
     a.pop("kind", None)                     # an action keeps what it does
+    await _check_webhook(email, bid, a)
     if "url" in a:
         await check_url(a["url"])
     current = [x for x in await list_for(email, bid) if x["id"] == aid]
@@ -249,7 +281,9 @@ async def update(email: str, bid: str, aid: str, body: dict) -> dict:
         raise Invalid("Add the list's rows, one per line.")
     if kind == "webhook" and "url" in a and not a["url"]:
         raise Invalid("Add the https address the details are sent to.")
-    sets = [f"{k} = :{k}" for k in a]
+    if kind == "webhook" and "webhook_id" in a and not a["webhook_id"]:
+        raise Invalid("Pick the webhook the details are sent to.")
+    sets = [f"{k} = CAST(:{k} AS UUID)" if k == "webhook_id" else f"{k} = :{k}" for k in a]
     if sets:
         await bots._run(
             f"UPDATE tasks.site_chatbot_action a SET {', '.join(sets)}, updated_at = now() "
@@ -273,7 +307,7 @@ async def delete(email: str, bid: str, aid: str) -> bool:
 async def live_for(bid: str) -> list[dict]:
     """The chatbot's switched-on actions, in the owner's order."""
     rows = await bots._run(
-        f"SELECT {_COLS} FROM tasks.site_chatbot_action a "
+        f"SELECT {_COLS} FROM {_FROM} "
         "WHERE a.bot_id = CAST(:b AS UUID) AND a.enabled ORDER BY a.position, a.created_at",
         {"b": bid})
     return rows
