@@ -521,19 +521,53 @@
   /* Collapsed by default. Most edits never touch skills, and sixty-four rows
      between the fields and the save button made every edit pay for them. */
   #agent-form .skill-block { margin-top: 18px; }
-  /* Its website, in the edit form (owner, 2026-12-16: "put in here, add
-     actions, and the embed code to copy"). Edit only: New agent is unchanged. */
-  #agent-form .site-block { margin-top: 18px; padding: 12px 13px;
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
-  .site-block .site-head { font-weight: 600; margin-bottom: 6px; }
-  .site-block .site-code { display: block; width: 100%; box-sizing: border-box; margin: 6px 0;
-    font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--text);
+  /* Edit agent | Advanced (owner, 2026-12-17). The title stays in the page
+     for the dialog's name; on Edit the first tab says it instead. */
+  #agent-form .modal-head { display: flex; align-items: center; gap: 12px; }
+  #agent-form.tabbed .modal-head { padding-bottom: 14px; }
+  #agent-form.tabbed #form-title { position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+  .form-tabs { display: inline-flex; gap: 2px; padding: 3px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+  .form-tab { font: inherit; font-size: 14px; font-weight: 600; color: var(--muted);
+    background: none; border: 0; border-radius: 7px; padding: 7px 16px; cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease; }
+  .form-tab:hover { color: var(--text); }
+  .form-tab[aria-selected="true"] { background: var(--bg); color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+  #form-main, #form-advanced { animation: tab-in 0.16s ease-out; }
+  @keyframes tab-in { from { opacity: 0; transform: translateY(4px); }
+                      to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    #form-main, #form-advanced { animation: none; }
+    .form-tab { transition: none; }
+  }
+  /* What Advanced holds: the website this agent answers on, the code to
+     paste into it, its actions, and the webhook for their own tools. */
+  .site-block { display: grid; gap: 12px; padding-top: 4px; }
+  .site-card { padding: 14px 16px; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: var(--radius); }
+  .site-card h3 { font-size: 14px; font-weight: 650; margin: 0 0 4px; }
+  .site-card .hint { margin-top: 0; }
+  .site-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .site-top .site-name { font-weight: 600; }
+  .site-top .site-url { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .site-top .btn { margin-left: auto; }
+  .site-pill { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--border-2); color: var(--muted); }
+  .site-pill.on { color: var(--text); border-color: var(--accent); }
+  .site-block .site-code { display: block; width: 100%; box-sizing: border-box; margin: 8px 0 0;
+    font: 12px/1.55 ui-monospace, Consolas, monospace; color: var(--text);
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-    padding: 8px; resize: none; }
-  .site-block .site-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .site-block .site-in { flex: 1; min-width: 160px; font: inherit; padding: 6px 9px;
+    padding: 9px 10px; resize: none; }
+  .site-block .site-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  .site-block .site-in { flex: 1; min-width: 180px; font: inherit; padding: 8px 10px;
     background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
-  .site-block ul { margin: 4px 0 0; padding-left: 18px; }
+  .site-block .site-in[readonly] { font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); }
+  .site-acts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .site-acts li { padding: 8px 10px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+  .site-acts .site-kind { color: var(--muted); font-size: 12px; }
   .skill-toggle { width: 100%; display: flex; align-items: center; gap: 10px;
                   background: var(--surface-2); border: 1px solid var(--border);
                   border-radius: var(--radius); padding: 11px 13px;
@@ -1328,8 +1362,20 @@
     <div class="modal-overlay" id="agent-overlay" hidden>
       <div class="modal" id="agent-form" role="dialog" aria-modal="true"
            aria-labelledby="form-title">
-        <div class="modal-head"><h2 id="form-title">New agent</h2></div>
+        <div class="modal-head">
+          <h2 id="form-title">New agent</h2>
+          <!-- Edit only (owner, 2026-12-17: "on the other side, an advance
+               part for the webhook and the integration in their own
+               website"). New agent keeps its plain title. -->
+          <div class="form-tabs" id="form-tabs" role="tablist" aria-label="Edit agent" hidden>
+            <button type="button" role="tab" class="form-tab" id="tab-agent"
+                    aria-selected="true" aria-controls="form-main">Edit agent</button>
+            <button type="button" role="tab" class="form-tab" id="tab-adv"
+                    aria-selected="false" aria-controls="form-advanced" tabindex="-1">Advanced</button>
+          </div>
+        </div>
         <div class="modal-body">
+        <div id="form-main" role="tabpanel" aria-labelledby="tab-agent">
         <div class="form-cols">
         <div class="form-col">
         <label for="agent-name">Name</label>
@@ -1423,9 +1469,12 @@
           </div>
         </div>
 
-        <div class="site-block" id="form-site" hidden>
-          <div class="site-head">Website</div>
-          <div id="form-site-body"></div>
+        </div>
+
+        <div id="form-advanced" role="tabpanel" aria-labelledby="tab-adv" hidden>
+          <div class="site-block" id="form-site" hidden>
+            <div id="form-site-body"></div>
+          </div>
         </div>
         </div>
 
@@ -2133,9 +2182,42 @@
         + '<button class="link-btn" type="button" data-act="site-copy" data-what="embed">Copy embed</button>'
         + '<button class="link-btn" type="button" data-act="site-copy" data-what="hook">Copy webhook</button>';
     }
-    // The same website, in the Edit agent form, with the embed code in full so
-    // it can be copied and pasted into the site. Hidden on New agent: there is
-    // no agent yet to put on a site.
+    // Edit agent | Advanced. Advanced is the agent on the person's own
+    // website: the embed code to paste, its actions, and the webhook their
+    // own tools call. Edit only: there is no agent yet on New agent.
+    function showFormTab(which) {
+      var adv = which === "adv";
+      var body = document.querySelector("#agent-form .modal-body");
+      // Keep the dialog from jumping: the taller of the two stays the floor.
+      body.style.minHeight = body.offsetHeight ? body.offsetHeight + "px" : "";
+      ["agent", "adv"].forEach(function (k) {
+        var tab = document.getElementById("tab-" + k), on = (k === "adv") === adv;
+        tab.setAttribute("aria-selected", on ? "true" : "false");
+        tab.tabIndex = on ? 0 : -1;
+      });
+      document.getElementById("form-main").hidden = adv;
+      document.getElementById("form-advanced").hidden = !adv;
+      body.scrollTop = 0;
+    }
+    function setFormTabs(editing) {
+      document.getElementById("form-tabs").hidden = !editing;
+      document.getElementById("agent-form").classList.toggle("tabbed", editing);
+      document.querySelector("#agent-form .modal-body").style.minHeight = "";
+      document.getElementById("form-main").hidden = false;
+      document.getElementById("form-advanced").hidden = true;
+      if (editing) showFormTab("agent");
+    }
+    document.getElementById("form-tabs").addEventListener("click", function (ev) {
+      var tab = ev.target.closest('[role="tab"]');
+      if (tab) showFormTab(tab.id === "tab-adv" ? "adv" : "agent");
+    });
+    document.getElementById("form-tabs").addEventListener("keydown", function (ev) {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(ev.key) === -1) return;
+      ev.preventDefault();
+      var next = (ev.key === "ArrowRight" || ev.key === "End") ? "adv" : "agent";
+      showFormTab(next);
+      document.getElementById("tab-" + next).focus();
+    });
     function paintFormSite(agentId) {
       var block = document.getElementById("form-site");
       var body = document.getElementById("form-site-body");
@@ -2144,38 +2226,59 @@
       if (!agentId) return;
       var b = siteOf(agentId);
       if (!b) {
-        body.innerHTML = '<div class="hint">Not on a website yet. Give the address and this '
-          + 'agent answers visitors there, from what your site says.</div>'
+        body.innerHTML = '<div class="site-card"><h3>Put this agent on your website</h3>'
+          + '<div class="hint">Give the address and it answers your visitors there, from what '
+          + 'your site says. The code to paste, its actions and a webhook for your own tools '
+          + 'show up here once it is on.</div>'
           + '<div class="site-row"><input class="site-in" id="form-site-url" type="text" maxlength="500" '
           + 'placeholder="yoursite.com" aria-label="Your website address for this agent">'
-          + '<button class="btn" type="button" id="form-site-put">Put on my website</button></div>'
-          + '<div class="hint" id="form-site-say" role="status"></div>';
+          + '<button class="btn primary" type="button" id="form-site-put">Put on my website</button></div>'
+          + '<div class="hint" id="form-site-say" role="status"></div></div>';
         return;
       }
       var acts = siteActs[b.id] || [];
-      body.innerHTML = '<div class="hint">Answers visitors on <b>' + esc(b.name) + "</b>, "
-          + esc(b.site_url) + (b.enabled ? "." : " (preview only: switch it on in Settings).") + "</div>"
-        + '<div class="hint">Paste this into your website, just before &lt;/body&gt;:</div>'
+      body.innerHTML =
+          '<div class="site-card"><div class="site-top">'
+        + '<span class="site-name">' + esc(b.name) + "</span>"
+        + '<span class="site-pill' + (b.enabled ? ' on">Live' : '">Preview only') + "</span>"
+        + '<button class="btn" type="button" id="form-site-settings">Website settings</button></div>'
+        + '<div class="site-url">' + esc(b.site_url) + "</div>"
+        + (b.enabled ? "" : '<div class="hint">Switch it on in Website settings to answer visitors.</div>')
+        + "</div>"
+        + '<div class="site-card"><h3>Embed code</h3>'
+        + '<div class="hint">Paste this into your website, just before &lt;/body&gt;. '
+        + "The chat bubble shows on every page that has it.</div>"
         + '<textarea class="site-code" id="form-site-code" rows="2" readonly '
         + 'aria-label="Embed code for your website"></textarea>'
-        + '<div class="site-row">'
-        + '<button class="btn" type="button" id="form-site-copy">Copy embed code</button>'
-        + '<button class="btn" type="button" id="form-site-hook">Copy webhook</button></div>'
-        + '<div class="site-head" style="margin-top:12px">Actions</div>'
+        + '<div class="site-row"><button class="btn primary" type="button" id="form-site-copy">Copy embed code</button></div></div>'
+        + '<div class="site-card"><h3>Actions</h3>'
         + (acts.length
-            ? "<ul>" + acts.map(function (a) {
-                return "<li>" + esc(a.name) + " (" + esc(SITE_KIND[a.kind] || a.kind)
-                  + (a.enabled ? "" : ", off") + ")</li>";
+            ? '<ul class="site-acts">' + acts.map(function (a) {
+                return "<li><span>" + esc(a.name) + '</span> <span class="site-kind">('
+                  + esc(SITE_KIND[a.kind] || a.kind) + (a.enabled ? "" : ", off") + ")</span></li>";
               }).join("") + "</ul>"
             : '<div class="hint">None yet. An action shows a list you type (services, prices, '
               + 'hours), takes a lead, or sends what the visitor fills in to your webhook.</div>')
-        + '<div class="site-row">'
-        + '<button class="btn" type="button" id="form-site-acts">Add or change actions</button>'
-        + '<button class="btn" type="button" id="form-site-settings">Website settings</button></div>';
+        + '<div class="site-row"><button class="btn" type="button" id="form-site-acts">Add or change actions</button></div></div>'
+        + '<div class="site-card"><h3>Webhook</h3>'
+        + '<div class="hint">For your own integrations: your site\'s backend, n8n or Zapier '
+        + 'POSTs <code>{"message": "..."}</code> here and gets this chatbot\'s answer back. '
+        + "Keep it private, like a password.</div>"
+        + '<div class="site-row"><input class="site-in" id="form-site-hookurl" type="text" readonly '
+        + 'aria-label="Webhook address">'
+        + '<button class="btn" type="button" id="form-site-hook">Copy webhook</button></div></div>';
       document.getElementById("form-site-code").value = siteEmbed(b);
+      document.getElementById("form-site-hookurl").value = siteHook(b);
+    }
+    function siteHook(b) {
+      return location.origin + "/api/tasks/sitebot/hook/" + b.hook_key;
     }
     function copyText(text, btn) {
-      var done = function () { btn.textContent = "Copied"; };
+      var was = btn.textContent;
+      var done = function () {
+        btn.textContent = "Copied";
+        setTimeout(function () { btn.textContent = was; }, 1600);
+      };
       try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) { /* none */ }
     }
     document.addEventListener("click", async function (ev) {
@@ -2187,7 +2290,8 @@
         code.select();
         copyText(siteEmbed(b), t);
       } else if (t.id === "form-site-hook" && b) {
-        copyText(location.origin + "/api/tasks/sitebot/hook/" + b.hook_key, t);
+        document.getElementById("form-site-hookurl").select();
+        copyText(siteHook(b), t);
       } else if ((t.id === "form-site-acts" || t.id === "form-site-settings") && b) {
         openSite(b, t.id === "form-site-acts" ? "actions" : "setup");
       } else if (t.id === "form-site-put") {
@@ -3336,6 +3440,7 @@
 
     function openForm(agent) {
       editingId = agent ? agent.id : null;
+      setFormTabs(!!agent);
       paintFormSite(agent ? agent.id : null);
       skillsTouched = false;
       skillsAskedFor = "";
