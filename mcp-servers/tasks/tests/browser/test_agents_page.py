@@ -2524,7 +2524,7 @@ def test_rename_shows_the_new_name_without_a_reload(page):
     row.get_by_role("button", name="Rename").click()
     page.fill("#wh-rename", "Orders")
     row.get_by_role("button", name="Save").click()
-    page.wait_for_selector('#form-hooks li[data-wid="hook-orders"] .wh-name:text-is("Orders")')
+    page.wait_for_selector('#form-hooks li[data-wid="hook-orders"] .hook-name:text-is("Orders")')
     patched = [x for x in page.sent if x["method"] == "PATCH"]
     assert json.loads(patched[0]["body"]) == {"name": "Orders"}
     assert page.locator("#form-advanced").is_visible()       # still on Advanced

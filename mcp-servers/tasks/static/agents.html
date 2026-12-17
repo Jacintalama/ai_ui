@@ -574,6 +574,10 @@
   .site-acts .hook-row { display: flex; align-items: center; gap: 10px; }
   .hook-row .hook-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .hook-row .site-in { width: 100%; }
+  /* The same quiet text buttons as the card's website line. */
+  .site-card .link-btn { background: none; border: 0; padding: 2px 4px; cursor: pointer;
+    font: inherit; font-size: 13px; color: var(--accent); }
+  .site-card .link-btn:hover { text-decoration: underline; }
   .site-card .dev-line { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
   .skill-toggle { width: 100%; display: flex; align-items: center; gap: 10px;
                   background: var(--surface-2); border: 1px solid var(--border);
@@ -2179,17 +2183,17 @@
         + '<button class="btn" type="button" id="wh-add">+ Add webhook</button></div>'
         + '<div class="hint">Send what visitors do to your own tools: an n8n workflow, a Zapier '
         + 'hook or your own server. Give each a name, and pick it by name in an action.</div>'
-        + (list.length
-            ? '<ul class="site-acts" id="form-hooks">' + list.map(function (w) {
+        + '<ul class="site-acts" id="form-hooks"' + (list.length ? ">" : " hidden>")
+        + list.map(function (w) {
                 return '<li class="hook-row" data-wid="' + esc(w.id) + '"><span class="hook-text">'
-                  + '<span class="wh-name">' + esc(w.name) + '</span> <span class="site-kind">'
+                  + '<span class="hook-name">' + esc(w.name) + '</span> <span class="site-kind">'
                   + esc(hostOf(w.url)) + ", " + (w.used_by ? "used by " + w.used_by : "not used yet")
                   + "</span></span>"
                   + '<button class="link-btn" type="button" data-hook="rename">Rename</button>'
                   + '<button class="link-btn" type="button" data-hook="test">Test</button>'
                   + '<button class="link-btn" type="button" data-hook="delete">Delete</button></li>';
-              }).join("") + "</ul>"
-            : '<ul class="site-acts" id="form-hooks" hidden></ul><div class="hint">None yet.</div>')
+          }).join("") + "</ul>"
+        + (list.length ? "" : '<div class="hint">None yet.</div>')
         + '<div class="site-row" id="wh-new" hidden>'
         + '<input class="site-in" id="wh-name" type="text" maxlength="60" placeholder="Name, like Orders (n8n)" aria-label="Webhook name">'
         + '<input class="site-in" id="wh-url" type="text" maxlength="500" placeholder="https://..." aria-label="Webhook address">'
