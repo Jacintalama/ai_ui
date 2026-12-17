@@ -2342,7 +2342,9 @@ SITEBOT = {"id": "6f1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "name": "<b>Rosa</b>'s 
            "site_url": "https://rosasbakery.com", "agent_id": "agent-mine-a1b2",
            "enabled": True, "public_key": "sb_pub", "hook_key": "sbh_secret"}
 ACTIONS = [{"id": "7a1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "kind": "list",
-            "name": "Our services", "enabled": True}]
+            "name": "Our services", "enabled": True, "use_when": "asks what we offer",
+            "rows": "Cakes from $30\nBread from $4", "instruction": "", "webhook_id": None,
+            "webhook_name": None}]
 
 
 def _with_site(page):
@@ -2449,8 +2451,8 @@ def test_advanced_holds_the_embed_code_the_actions_and_the_webhook(page):
     assert page.input_value("#form-site-hookurl").endswith("/api/tasks/sitebot/hook/sbh_secret")
     assert "Our services (shows a list)" in block.inner_text()
     assert block.locator("b b").count() == 0          # a hostile site name stays text
-    block.get_by_role("button", name="Add or change actions").click()
-    assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=actions")
+    block.get_by_role("button", name="Website settings").click()
+    assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=setup")
 
 
 def test_new_agent_has_no_tabs_and_no_website_part(page):
@@ -2553,3 +2555,104 @@ def test_the_developers_address_is_in_the_webhooks_card(page):
     card = _hooks_tab(page)
     assert card.locator("#form-site-hookurl").input_value().endswith(
         "/api/tasks/sitebot/hook/sbh_secret")
+
+
+# --- the action editor on the Advanced tab (2026-12-17, stage 2) ------------------
+# Owner: "easy to understand, easy to add ... in the action they can use a
+# specific instruction, or connect a webhook to trigger it".
+
+def _acts_tab(page, *hooks):
+    _hooks_tab(page, *hooks)
+    return page.locator("#form-acts-card")
+
+
+def _posted(page, method):
+    return [json.loads(x["body"]) for x in page.sent
+            if "/actions" in x["url"] and x["method"] == method]
+
+
+def test_an_action_is_added_in_four_steps_without_leaving_the_tab(page):
+    card = _acts_tab(page)
+    card.get_by_role("button", name="+ Add action").click()
+    assert page.locator("#act-editor").is_visible()
+    page.locator("#act-save").click()                        # empty: nothing sent
+    assert _posted(page, "POST") == []
+    page.fill("#act-name", "Opening hours")
+    page.fill("#act-when", "asks when we open")
+    page.get_by_label("Show a list").check()
+    page.fill("#act-rows", "Mon to Fri 7am to 5pm")
+    page.fill("#act-instruction", "Say we close on holidays")
+    page.locator("#act-save").click()
+    page.wait_for_selector("#act-editor", state="hidden")
+    assert _posted(page, "POST") == [{"kind": "list", "name": "Opening hours",
+                                      "use_when": "asks when we open",
+                                      "rows": "Mon to Fri 7am to 5pm",
+                                      "instruction": "Say we close on holidays",
+                                      "webhook_id": ""}]
+    assert page.locator("#site-overlay").count() == 0
+    assert page.locator("#form-advanced").is_visible()
+
+
+def test_edit_fills_the_editor_with_the_action(page):
+    card = _acts_tab(page)
+    card.locator("li[data-aid]").first.get_by_role("button", name="Edit").click()
+    assert page.input_value("#act-name") == "Our services"
+    assert page.input_value("#act-rows") == "Cakes from $30\nBread from $4"
+    assert page.get_by_label("Show a list").is_checked()
+    assert page.get_by_label("Show a list").is_disabled()   # an action keeps what it does
+    page.fill("#act-name", "Our cakes")
+    page.locator("#act-save").click()
+    page.wait_for_selector("#act-editor", state="hidden")
+    sent = _posted(page, "PATCH")[0]
+    assert sent["name"] == "Our cakes" and "kind" not in sent
+
+
+def test_cancel_changes_nothing(page):
+    card = _acts_tab(page)
+    card.get_by_role("button", name="+ Add action").click()
+    page.fill("#act-name", "Draft")
+    page.locator("#act-cancel").click()
+    assert page.locator("#act-editor").is_hidden()
+    assert [x for x in page.sent if "/actions" in x["url"]] == []
+
+
+def test_a_webhook_action_picks_a_saved_webhook(page):
+    card = _acts_tab(page, HOOK)
+    card.get_by_role("button", name="+ Add action").click()
+    page.fill("#act-name", "Book a tasting")
+    page.get_by_label("Send to a webhook").check()
+    assert page.locator("#act-also-row").is_hidden()        # it already sends
+    page.select_option("#act-hook", label="Orders (n8n)")
+    page.locator("#act-save").click()
+    page.wait_for_selector("#act-editor", state="hidden")
+    sent = _posted(page, "POST")[0]
+    assert sent["kind"] == "webhook" and sent["webhook_id"] == "hook-orders"
+
+
+def test_a_webhook_action_with_no_saved_webhooks_says_add_one_first(page):
+    card = _acts_tab(page)
+    card.get_by_role("button", name="+ Add action").click()
+    page.get_by_label("Send to a webhook").check()
+    assert "Add a webhook below first" in page.locator("#act-editor").inner_text()
+
+
+def test_a_list_action_can_also_trigger_a_webhook(page):
+    card = _acts_tab(page, HOOK)
+    card.locator("li[data-aid]").first.get_by_role("button", name="Edit").click()
+    page.select_option("#act-also", label="Orders (n8n)")
+    page.locator("#act-save").click()
+    page.wait_for_selector("#act-editor", state="hidden")
+    assert _posted(page, "PATCH")[0]["webhook_id"] == "hook-orders"
+
+
+def test_an_action_is_switched_off_and_deleted_from_its_row(page):
+    card = _acts_tab(page)
+    row = card.locator("li[data-aid]").first
+    row.get_by_role("button", name="Switch off").click()
+    page.wait_for_function("() => true")
+    assert _posted(page, "PATCH")[-1] == {"enabled": False}
+    said = []
+    page.once("dialog", lambda d: (said.append(d.message), d.dismiss()))
+    card.locator("li[data-aid]").first.get_by_role("button", name="Delete").click()
+    assert 'Delete the action "Our services"?' in said[0]
+    assert [x for x in page.sent if x["method"] == "DELETE"] == []

@@ -578,6 +578,23 @@
   .site-card .link-btn { background: none; border: 0; padding: 2px 4px; cursor: pointer;
     font: inherit; font-size: 13px; color: var(--accent); }
   .site-card .link-btn:hover { text-decoration: underline; }
+  .act-editor { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .act-editor label, .act-editor .act-label { display: block; font-size: 13px; font-weight: 600;
+    margin: 12px 0 5px; }
+  .act-editor > label:first-child { margin-top: 0; }
+  .act-editor .site-in { width: 100%; box-sizing: border-box; }
+  .act-editor textarea.site-in { resize: vertical; }
+  .act-editor .opt { color: var(--muted); font-weight: 400; }
+  .act-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .act-editor .act-kind { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 11px;
+    font-weight: 400; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    cursor: pointer; }
+  .act-kind:has(input:checked) { border-color: var(--accent); }
+  .act-kind:has(input:disabled) { cursor: default; }
+  .act-kind:has(input:disabled:not(:checked)) { opacity: 0.45; }
+  .act-kind b { display: block; font-size: 13px; }
+  .act-kind em { display: block; font-style: normal; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  @media (max-width: 720px) { .act-kinds { grid-template-columns: 1fr; } }
   .site-card .dev-line { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
   .skill-toggle { width: 100%; display: flex; align-items: center; gap: 10px;
                   background: var(--surface-2); border: 1px solid var(--border);
@@ -2163,11 +2180,181 @@
       var adding = document.getElementById("wh-new");
       if (editingId && !document.getElementById("form-site").hidden
           && !(typed && typed.value.trim()) && !(adding && !adding.hidden)
-          && !document.getElementById("wh-rename")) {
+          && !document.getElementById("wh-rename")
+          && !(document.getElementById("act-editor") && !document.getElementById("act-editor").hidden)) {
         paintFormSite(editingId);
       }
     }
     var siteHooks = {};
+    // What it does for visitors, edited right here (owner, 2026-12-17: "easy
+    // to understand, easy to add"). Replaces the frame over the page.
+    var ACT_KINDS = [
+      ["list", "Show a list", "Rows you type, like services, prices or hours."],
+      ["lead", "Take their details", "A short form for their name, email or phone."],
+      ["webhook", "Send to a webhook", "They fill a short form and it goes to your webhook."]
+    ];
+    function actLine(a) {
+      var also = a.webhook_name && a.kind !== "webhook" ? ", also sends to " + a.webhook_name
+        : (a.kind === "webhook" && a.webhook_name ? " " + a.webhook_name : "");
+      return esc(SITE_KIND[a.kind] || a.kind) + esc(also) + (a.enabled ? "" : ", off");
+    }
+    function actsCard(b) {
+      var acts = siteActs[b.id] || [];
+      return '<div class="site-card" id="form-acts-card"><div class="site-cardhead">'
+        + "<h3>What it does for visitors</h3>"
+        + '<button class="btn" type="button" id="act-add">+ Add action</button></div>'
+        + '<div class="hint">Each action is something the chatbot does when a visitor asks for it.</div>'
+        + '<ul class="site-acts" id="form-acts"' + (acts.length ? ">" : " hidden>")
+        + acts.map(function (a) {
+            return '<li class="hook-row" data-aid="' + esc(a.id) + '"><span class="hook-text">'
+              + '<span class="act-name">' + esc(a.name) + '</span> <span class="site-kind">('
+              + actLine(a) + ")</span></span>"
+              + '<button class="link-btn" type="button" data-act-row="edit">Edit</button>'
+              + '<button class="link-btn" type="button" data-act-row="toggle">'
+              + (a.enabled ? "Switch off" : "Switch on") + "</button>"
+              + '<button class="link-btn" type="button" data-act-row="delete">Delete</button></li>';
+          }).join("") + "</ul>"
+        + (acts.length ? "" : '<div class="hint">None yet. Add one: show your prices, take a '
+            + "visitor's details, or send what they fill in to your own tools.</div>")
+        + actEditor(b) + "</div>";
+    }
+    function hookOptions(b, none) {
+      return (none ? '<option value="">' + none + "</option>" : "")
+        + (siteHooks[b.id] || []).map(function (w) {
+            return '<option value="' + esc(w.id) + '">' + esc(w.name) + "</option>";
+          }).join("");
+    }
+    function actEditor(b) {
+      var hooks = siteHooks[b.id] || [];
+      return '<div class="act-editor" id="act-editor" hidden>'
+        + '<label for="act-name">Name</label>'
+        + '<input class="site-in" id="act-name" type="text" maxlength="60" placeholder="Our prices">'
+        + '<label for="act-when">When should it happen?</label>'
+        + '<input class="site-in" id="act-when" type="text" maxlength="300" placeholder="when someone asks about prices">'
+        + '<div class="act-label">What does it do?</div>'
+        + '<div class="act-kinds" role="radiogroup" aria-label="What does it do?">'
+        + ACT_KINDS.map(function (k) {
+            return '<label class="act-kind"><input type="radio" name="act-kind" value="' + k[0] + '">'
+              + "<span><b>" + k[1] + "</b><em>" + k[2] + "</em></span></label>";
+          }).join("") + "</div>"
+        + '<div class="act-pane" data-for="list" hidden><label for="act-rows">The list, one row per line</label>'
+        + '<textarea class="site-in" id="act-rows" rows="4" placeholder="Cakes from $30&#10;Bread from $4"></textarea></div>'
+        + '<div class="act-pane" data-for="webhook" hidden><label for="act-hook">Send it to</label>'
+        + (hooks.length ? '<select class="site-in" id="act-hook">' + hookOptions(b) + "</select>"
+            : '<div class="hint">Add a webhook below first, then pick it here.</div>')
+        + "</div>"
+        + '<label for="act-instruction">Reply instruction <span class="opt">(optional)</span></label>'
+        + '<input class="site-in" id="act-instruction" type="text" maxlength="500" '
+        + 'placeholder="Say delivery is free over $50">'
+        + '<div id="act-also-row"><label for="act-also">Also trigger a webhook <span class="opt">(optional)</span></label>'
+        + '<select class="site-in" id="act-also">' + hookOptions(b, "None") + "</select></div>"
+        + '<div class="site-row"><button class="btn primary" type="button" id="act-save">Save action</button>'
+        + '<button class="btn" type="button" id="act-cancel">Cancel</button></div>'
+        + '<div class="hint" id="act-say" role="status"></div></div>';
+    }
+    var actEditing = null;      // the action being edited, or null for a new one
+    function actKind() {
+      var on = document.querySelector('#act-editor input[name="act-kind"]:checked');
+      return on ? on.value : "";
+    }
+    function showActPanes() {
+      var kind = actKind();
+      document.querySelectorAll("#act-editor .act-pane").forEach(function (p) {
+        p.hidden = p.dataset.for !== kind;
+      });
+      document.getElementById("act-also-row").hidden = kind === "webhook";
+    }
+    function openActEditor(a) {
+      actEditing = a || null;
+      var ed = document.getElementById("act-editor");
+      ed.hidden = false;
+      document.getElementById("act-add").hidden = true;
+      document.getElementById("act-name").value = a ? a.name : "";
+      document.getElementById("act-when").value = a ? (a.use_when || "") : "";
+      document.getElementById("act-rows").value = a ? (a.rows || "") : "";
+      document.getElementById("act-instruction").value = a ? (a.instruction || "") : "";
+      document.querySelectorAll('#act-editor input[name="act-kind"]').forEach(function (r) {
+        r.checked = !!a && r.value === a.kind;
+        r.disabled = !!a;     // an action keeps what it does
+      });
+      var hook = document.getElementById("act-hook");
+      if (hook && a && a.kind === "webhook" && a.webhook_id) hook.value = a.webhook_id;
+      document.getElementById("act-also").value = a && a.kind !== "webhook" ? (a.webhook_id || "") : "";
+      document.getElementById("act-say").textContent = "";
+      showActPanes();
+      document.getElementById("act-name").focus();
+    }
+    function closeActEditor() {
+      actEditing = null;
+      var ed = document.getElementById("act-editor");
+      if (ed) ed.hidden = true;
+      var add = document.getElementById("act-add");
+      if (add) add.hidden = false;
+    }
+    async function actCall(b, method, path, body) {
+      var r = await fetch("/api/tasks/sitebots/" + encodeURIComponent(b.id) + "/actions" + (path || ""),
+        { method: method, headers: authHeaders(), body: body ? JSON.stringify(body) : undefined });
+      var d = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "That did not work. Please try again.");
+      return d;
+    }
+    async function actsChanged(b) {
+      try { siteActs[b.id] = ((await getJson("/api/tasks/sitebots/" + encodeURIComponent(b.id) + "/actions")) || {}).actions || []; }
+      catch (e) { /* keep what is shown */ }
+      siteHooks[b.id] = await loadHooks(b.id);
+      actEditing = null;
+      paintFormSite(editingId);
+    }
+    async function actClick(t, b) {
+      var say = document.getElementById("act-say");
+      var row = t.closest("li[data-aid]");
+      var a = row && (siteActs[b.id] || []).filter(function (x) { return x.id === row.dataset.aid; })[0];
+      try {
+        if (t.id === "act-add") {
+          openActEditor(null);
+        } else if (t.id === "act-cancel") {
+          closeActEditor();
+        } else if (t.id === "act-save") {
+          var kind = actEditing ? actEditing.kind : actKind();
+          var name = document.getElementById("act-name");
+          if (!name.value.trim()) { name.focus(); return; }
+          if (!kind) { say.textContent = "Pick what it does."; return; }
+          var body = { name: name.value.trim(), use_when: document.getElementById("act-when").value.trim() };
+          if (kind === "list") {
+            var rows = document.getElementById("act-rows");
+            if (!rows.value.trim()) { rows.focus(); return; }
+            body.rows = rows.value;
+          }
+          body.instruction = document.getElementById("act-instruction").value.trim();
+          if (kind === "webhook") {
+            var hook = document.getElementById("act-hook");
+            if (!hook) { say.textContent = "Add a webhook below first, then pick it here."; return; }
+            body.webhook_id = hook.value;
+          } else {
+            body.webhook_id = document.getElementById("act-also").value;
+          }
+          t.disabled = true;
+          if (actEditing) {
+            await actCall(b, "PATCH", "/" + encodeURIComponent(actEditing.id), body);
+          } else {
+            await actCall(b, "POST", "", Object.assign({ kind: kind }, body));
+          }
+          await actsChanged(b);
+        } else if (a && t.dataset.actRow === "edit") {
+          openActEditor(a);
+        } else if (a && t.dataset.actRow === "toggle") {
+          await actCall(b, "PATCH", "/" + encodeURIComponent(a.id), { enabled: !a.enabled });
+          await actsChanged(b);
+        } else if (a && t.dataset.actRow === "delete") {
+          if (!window.confirm('Delete the action "' + a.name + '"?')) return;
+          await actCall(b, "DELETE", "/" + encodeURIComponent(a.id));
+          await actsChanged(b);
+        }
+      } catch (e) {
+        t.disabled = false;
+        if (say) say.textContent = e.message;
+      }
+    }
     async function loadHooks(bid) {
       try { return ((await getJson("/api/tasks/sitebots/" + encodeURIComponent(bid) + "/webhooks")) || {}).webhooks || []; }
       catch (e) { return []; }
@@ -2318,15 +2505,7 @@
         + '<textarea class="site-code" id="form-site-code" rows="2" readonly '
         + 'aria-label="Embed code for your website"></textarea>'
         + '<div class="site-row"><button class="btn primary" type="button" id="form-site-copy">Copy embed code</button></div></div>'
-        + '<div class="site-card"><h3>Actions</h3>'
-        + (acts.length
-            ? '<ul class="site-acts">' + acts.map(function (a) {
-                return "<li><span>" + esc(a.name) + '</span> <span class="site-kind">('
-                  + esc(SITE_KIND[a.kind] || a.kind) + (a.enabled ? "" : ", off") + ")</span></li>";
-              }).join("") + "</ul>"
-            : '<div class="hint">None yet. An action shows a list you type (services, prices, '
-              + 'hours), takes a lead, or sends what the visitor fills in to your webhook.</div>')
-        + '<div class="site-row"><button class="btn" type="button" id="form-site-acts">Add or change actions</button></div></div>'
+        + actsCard(b)
         + hooksCard(b);
       document.getElementById("form-site-code").value = siteEmbed(b);
       document.getElementById("form-site-hookurl").value = siteHook(b);
@@ -2347,6 +2526,7 @@
       if (!t || !editingId) return;
       var b = siteOf(editingId);
       if (b && (t.dataset.hook || /^wh-/.test(t.id))) { await hookClick(t, b); return; }
+      if (b && (t.dataset.actRow || /^act-/.test(t.id))) { await actClick(t, b); return; }
       if (t.id === "form-site-copy" && b) {
         var code = document.getElementById("form-site-code");
         code.select();
@@ -2424,6 +2604,9 @@
         if (say) say.textContent = e.message;
       }
     }
+    document.addEventListener("change", function (ev) {
+      if (ev.target.name === "act-kind") showActPanes();
+    });
     function siteOf(agentId) {
       return siteBots.filter(function (x) { return x.agent_id === agentId; })[0];
     }

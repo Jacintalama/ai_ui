@@ -302,3 +302,89 @@ async def test_an_action_cannot_point_at_someone_elses_webhook(monkeypatch):
         await acts.add("owner@example.com", BOT["id"],
                        {"kind": "webhook", "name": "Book", "webhook_id": SAVED})
     assert ran == []
+
+
+# --- stage 2: a reply instruction and "also trigger a webhook" (2026-12-17) -------
+
+LIST_HOOKED = dict(LIST, webhook_id=SAVED, url="https://hooks.rosasbakery.com/list",
+                   secret="sbw_list", instruction="Mention free delivery over $50")
+LEAD_HOOKED = dict(LEAD, id="6f1c2d3e-0000-4000-8000-0000000000a3", webhook_id=SAVED,
+                   url="https://hooks.rosasbakery.com/lead", secret="sbw_lead")
+
+
+def test_an_instruction_reaches_the_prompt_under_its_action():
+    lines = acts.prompt_lines([LIST_HOOKED, LEAD])
+    assert "[action:1]" in lines and "When you use it: Mention free delivery over $50" in lines
+    assert lines.count("When you use it") == 1
+
+
+async def test_a_list_action_also_triggers_its_webhook(answering, monkeypatch):
+    fired = []
+    monkeypatch.setattr(acts, "live_for", lambda b: asyncio.sleep(0, [LIST_HOOKED, HOOK, LEAD]))
+
+    async def also(bot, action, data):
+        fired.append((action["id"], data))
+    monkeypatch.setattr(acts, "also_trigger", also)
+    answering["reply"] = "Here you go. [action:1]"
+    got = await bots.reply(BOT, ASK, page="https://rosasbakery.com/menu")
+    await asyncio.sleep(0)
+    assert got["answer"].endswith("- Bread from $4")
+    assert fired == [("a1", {"question": "What do you offer?", "page": "https://rosasbakery.com/menu"})]
+
+
+async def test_the_preview_never_triggers_a_webhook(answering, monkeypatch):
+    fired = []
+    monkeypatch.setattr(acts, "live_for", lambda b: asyncio.sleep(0, [LIST_HOOKED]))
+    monkeypatch.setattr(bots, "_spend_preview", lambda b: asyncio.sleep(0, True))
+
+    async def also(bot, action, data):
+        fired.append(action["id"])
+    monkeypatch.setattr(acts, "also_trigger", also)
+    answering["reply"] = "Here you go. [action:1]"
+    await bots.reply(BOT, ASK, preview=True)
+    await asyncio.sleep(0)
+    assert fired == []
+
+
+async def test_also_trigger_posts_a_signed_event_to_the_saved_webhook(sending):
+    sent, _, _ = sending
+    await acts.also_trigger(BOT, LIST_HOOKED, {"question": "Prices?", "page": ""})
+    url, data, signature, raw = sent[0]
+    assert url == "https://hooks.rosasbakery.com/list" and signature == acts.sign("sbw_list", raw)
+    assert data["event"] == "sitebot.action" and data["action"] == "Our services"
+    assert data["question"] == "Prices?"
+
+
+async def test_a_failed_also_trigger_never_reaches_the_visitor(sending):
+    sent, reply, _ = sending
+    reply["status"] = 500
+    await acts.also_trigger(BOT, LIST_HOOKED, {"question": "Prices?", "page": ""})   # no raise
+
+    async def boom(url, body, signature):
+        raise RuntimeError("down")
+    acts._post = boom
+    try:
+        await acts.also_trigger(BOT, LIST_HOOKED, {"question": "Prices?", "page": ""})
+    finally:
+        pass
+
+
+async def test_an_action_with_no_webhook_triggers_nothing(sending):
+    sent, _, _ = sending
+    await acts.also_trigger(BOT, LIST, {"question": "Prices?", "page": ""})
+    assert sent == []
+
+
+async def test_a_lead_action_with_a_webhook_asks_for_its_form(answering, monkeypatch):
+    monkeypatch.setattr(acts, "live_for", lambda b: asyncio.sleep(0, [LEAD_HOOKED]))
+    answering["reply"] = "Happy to call you. [action:1]"
+    got = await bots.reply(BOT, ASK)
+    assert got["action"] == {"id": LEAD_HOOKED["id"], "kind": "lead", "name": "Call me back"}
+
+
+async def test_a_lead_action_form_keeps_the_lead_and_sends_it(sending, monkeypatch):
+    sent, reply, kept = sending
+    monkeypatch.setattr(acts, "live_for", lambda b: asyncio.sleep(0, [LEAD_HOOKED]))
+    reply["status"] = 500                     # the lead is kept, so the visitor is still thanked
+    said = await acts.send(dict(BOT, collect_leads=False), LEAD_HOOKED["id"], dict(FORM))
+    assert "Thanks, Ana!" in said and kept and sent[0][0] == "https://hooks.rosasbakery.com/lead"
