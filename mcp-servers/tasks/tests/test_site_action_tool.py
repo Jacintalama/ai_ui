@@ -180,10 +180,13 @@ def client(monkeypatch):
     from fastapi.testclient import TestClient
 
     import routes_site_chatbot
-    from auth import CurrentUser, current_user
     app = FastAPI()
     app.include_router(routes_site_chatbot.router)
-    app.dependency_overrides[current_user] = lambda: CurrentUser(email="owner@example.com")
+    # The very function the routes depend on: another test may have reloaded
+    # auth, and a fresh import would then override a different object (401
+    # in the full CI run, 2026-12-17).
+    app.dependency_overrides[routes_site_chatbot.current_user] = (
+        lambda: routes_site_chatbot.CurrentUser(email="owner@example.com"))
 
     async def get(email, bid):
         # As the real bots.get: its columns do not include user_email (the
