@@ -134,7 +134,12 @@ def prompt_lines(actions: list[dict]) -> str:
             what = f"shows the visitor the list \"{a['name']}\" under your reply"
         else:
             what = f"opens a short form, \"{a['name']}\", for the visitor's details"
-        lines.append(f"[action:{i}] {what}. Use it when: {when}")
+        line = f"[action:{i}] {what}. Use it when: {when}"
+        if a.get("instruction"):
+            # The owner's own line for this action (2026-12-17), trusted
+            # like their facts; the visitor never writes it.
+            line += f". When you use it: {a['instruction']}"
+        lines.append(line)
     return "\n".join(lines)
 
 
@@ -148,6 +153,13 @@ def read_mark(reply: str, actions: list[dict]) -> tuple[str, dict | None]:
         if 1 <= i <= len(actions):
             return text, actions[i - 1]
     return text, None
+
+
+def asks_form(action: dict) -> bool:
+    """Whether naming this action opens its own form in the bubble: a send to a
+    webhook, and a lead that also triggers one (the form says which action,
+    so the lead can be sent on)."""
+    return action["kind"] == "webhook" or (action["kind"] == "lead" and bool(action.get("webhook_id")))
 
 
 def list_block(action: dict) -> str:
@@ -327,7 +339,7 @@ async def send(bot: dict, aid: str, body: dict, *, preview: bool = False) -> str
     told; raises Invalid with a sentence for them."""
     import site_leads
     actions = [a for a in await live_for(bot["id"]) if a["id"] == aid]
-    if not actions or actions[0]["kind"] != "webhook":
+    if not actions or not asks_form(actions[0]):
         raise Invalid("Sorry, that is not available any more.")
     action = actions[0]
     if site_leads.is_bot(body):
@@ -342,7 +354,9 @@ async def send(bot: dict, aid: str, body: dict, *, preview: bool = False) -> str
         raise Invalid("Sorry, this form is busy today. Please use the contact details on this site.")
     page = site_leads.clean_page(body.get("page"), bot.get("domains"))
     kept = False
-    if bot.get("collect_leads", True):
+    # A lead action keeps the lead whatever the chatbot's leads setting: that
+    # is what the owner made it for.
+    if bot.get("collect_leads", True) or action["kind"] == "lead":
         try:
             await site_leads.take_lead(bot, dict(body, message=(
                 f"[{action['name']}] " + lead["message"]).strip()))
@@ -372,6 +386,30 @@ async def send(bot: dict, aid: str, body: dict, *, preview: bool = False) -> str
         logger.warning("site chatbot %s: action %s answered %s", bot["id"], aid, status)
         return thanks if kept else _raise(lost)
     return reply_message(data) or thanks
+
+
+async def also_trigger(bot: dict, action: dict, data: dict) -> None:
+    """POST a signed sitebot.action event to the action's saved webhook, after
+    a list was shown (2026-12-17). Never raises: the visitor already has their
+    answer, and a webhook that is down must not take it away."""
+    if not action.get("webhook_id") or not action.get("url"):
+        return
+    try:
+        if not await _spend_send(action["id"]):
+            return
+        if await _problem(action["url"]):
+            logger.warning("site chatbot %s: action %s address refused", bot["id"], action["id"])
+            return
+        payload = json.dumps({
+            "event": "sitebot.action", "sent_at": datetime.now(timezone.utc).isoformat(),
+            "chatbot": bot["name"], "site": bot.get("site_url", ""), "action": action["name"],
+            "question": _line(data.get("question"), 2_000), "page": data.get("page") or ""},
+            ensure_ascii=False).encode("utf-8")
+        status, _ = await _post(action["url"], payload, sign(action["secret"], payload))
+        if status >= 300:
+            logger.warning("site chatbot %s: action %s webhook answered %s", bot["id"], action["id"], status)
+    except Exception:                                       # noqa: BLE001
+        logger.warning("site chatbot %s: action %s webhook not sent", bot["id"], action["id"], exc_info=True)
 
 
 def _raise(sentence: str) -> str:

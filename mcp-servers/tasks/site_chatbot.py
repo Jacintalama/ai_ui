@@ -13,6 +13,7 @@ Pure parts (prompts, cleaning a visitor's chat, the domain check) do no I/O;
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import ipaddress
 import logging
@@ -601,10 +602,13 @@ async def reply(bot: dict, messages, visitor_key: str | None = None, page: str =
         # The owner's rows, as typed: the model never saw them.
         text_ = ((text_ + "\n\n") if text_ else "") + site_actions.list_block(picked)
         unsure = False
+        if picked.get("webhook_id") and not preview:
+            _later(site_actions.also_trigger(bot, picked, {
+                "question": chat[-1]["content"], "page": page}))
+    elif picked and site_actions.asks_form(picked):
+        extra["action"] = site_actions.for_visitor(picked)
     elif picked and picked["kind"] == "lead":
         contact = True
-    elif picked and picked["kind"] == "webhook":
-        extra["action"] = site_actions.for_visitor(picked)
     if not text_:
         text_, unsure = NOT_SURE, True
     contact = contact or wants_contact(chat[-1]["content"])
@@ -616,6 +620,16 @@ async def reply(bot: dict, messages, visitor_key: str | None = None, page: str =
             logger.warning("site chatbot %s: the chat could not be kept", bot["id"], exc_info=True)
     return {"answer": text_, "offer_contact": leads and (unsure or contact) and "action" not in extra,
             **extra}
+
+
+_background: set = set()
+
+
+def _later(coro) -> None:
+    """Run it after the reply, holding a reference so it is not collected."""
+    task = asyncio.ensure_future(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 async def _actions_and_voice(bot: dict) -> tuple[list[dict], dict | None]:
