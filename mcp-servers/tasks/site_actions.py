@@ -34,7 +34,7 @@ import site_chatbot as bots
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("list", "lead", "webhook")
+KINDS = ("list", "lead", "webhook", "tool")
 MAX_ACTIONS = 12
 MAX_NAME = 60
 MAX_WHEN = 300
@@ -46,6 +46,8 @@ MAX_URL = 500
 MAX_INSTRUCTION = 500
 #: Sends of one webhook action a day: the bound on a script filling the form.
 SENDS_PER_DAY = 50
+#: Runs of one tool action a day (site_action_tool).
+TOOL_RUNS_PER_DAY = 20
 POST_TIMEOUT_S = 10.0
 MAX_REPLY_MESSAGE = 500
 MARK = re.compile(r"\s*\[action:(\d{1,2})\]\s*", re.I)
@@ -83,7 +85,8 @@ def clean(body: dict, *, partial: bool = False) -> dict:
     if not partial or "kind" in body:
         kind = str(body.get("kind") or "")
         if kind not in KINDS:
-            raise Invalid("Pick what the action does: show a list, take a lead, or send to my webhook.")
+            raise Invalid("Pick what the action does: show a list, take their details, "
+                          "send to a webhook, or use one of my apps.")
         out["kind"] = kind
     if not partial or "name" in body:
         name = _line(body.get("name"), MAX_NAME + 1)
@@ -116,7 +119,15 @@ def clean(body: dict, *, partial: bool = False) -> dict:
         if len(said) > MAX_INSTRUCTION:
             raise Invalid(f"Keep the instruction under {MAX_INSTRUCTION} characters.")
         out["instruction"] = said
+    if "tool_app" in body or "tool_name" in body or "tool_fixed" in body:
+        out["tool_app"] = str(body.get("tool_app") or "").strip()[:40]
+        out["tool_name"] = str(body.get("tool_name") or "").strip()[:80]
+        out["tool_fixed"] = body.get("tool_fixed") if isinstance(body.get("tool_fixed"), dict) else {}
     kind = out.get("kind")
+    if kind == "tool" and not partial:
+        import site_action_tool
+        out["tool_fixed"] = site_action_tool.check(out.get("tool_app"), out.get("tool_name"),
+                                                   out.get("tool_fixed"))
     if kind == "list" and not partial and not out.get("rows"):
         raise Invalid("Add the list's rows, one per line.")
     if kind == "webhook" and not partial and not (out.get("url") or out.get("webhook_id")):
@@ -159,7 +170,8 @@ def asks_form(action: dict) -> bool:
     """Whether naming this action opens its own form in the bubble: a send to a
     webhook, and a lead that also triggers one (the form says which action,
     so the lead can be sent on)."""
-    return action["kind"] == "webhook" or (action["kind"] == "lead" and bool(action.get("webhook_id")))
+    return action["kind"] in ("webhook", "tool") or (
+        action["kind"] == "lead" and bool(action.get("webhook_id")))
 
 
 def list_block(action: dict) -> str:
@@ -192,7 +204,14 @@ def shown(row: dict) -> dict:
     """An action as the owner's page sees it."""
     out = {k: row.get(k) for k in ("id", "kind", "name", "use_when", "rows", "url",
                                    "secret", "enabled", "position", "webhook_id",
-                                   "webhook_name")}
+                                   "webhook_name", "tool_app", "tool_name")}
+    fixed = row.get("tool_fixed") or {}
+    if isinstance(fixed, str):
+        try:
+            fixed = json.loads(fixed)
+        except ValueError:
+            fixed = {}
+    out["tool_fixed"] = fixed if isinstance(fixed, dict) else {}
     out["instruction"] = row.get("instruction") or ""
     out["sent_today"] = row.get("sent_today") or 0
     return out
@@ -227,7 +246,8 @@ _post = _post_once
 _COLS = ("a.id::text AS id, a.kind, a.name, a.use_when, a.rows, "
          "COALESCE(w.url, a.url) AS url, COALESCE(w.secret, a.secret) AS secret, a.enabled, "
          "a.position, CASE WHEN a.sent_day = current_date THEN a.sent ELSE 0 END AS sent_today, "
-         "a.webhook_id::text AS webhook_id, w.name AS webhook_name, a.instruction")
+         "a.webhook_id::text AS webhook_id, w.name AS webhook_name, a.instruction, "
+         "a.tool_app, a.tool_name, a.tool_fixed")
 _FROM = ("tasks.site_chatbot_action a LEFT JOIN tasks.site_chatbot_webhook w "
          "ON w.id = a.webhook_id AND w.bot_id = a.bot_id")
 _MINE = "JOIN tasks.site_chatbot b ON b.id = a.bot_id AND b.user_email = :e"
@@ -261,15 +281,16 @@ async def add(email: str, bid: str, body: dict) -> dict:
     await check_url(a.get("url", ""))
     rows = await bots._run(
         "INSERT INTO tasks.site_chatbot_action AS a (bot_id, kind, name, use_when, rows, url, "
-        "secret, webhook_id, instruction, position) "
-        "SELECT b.id, :k, :n, :w, :r, :u, :s, CAST(:wid AS UUID), :ins, "
+        "secret, webhook_id, instruction, tool_app, tool_name, tool_fixed, position) "
+        "SELECT b.id, :k, :n, :w, :r, :u, :s, CAST(:wid AS UUID), :ins, :ta, :tn, CAST(:tf AS JSONB), "
         "(SELECT count(*) FROM tasks.site_chatbot_action x WHERE x.bot_id = b.id) "
         "FROM tasks.site_chatbot b WHERE b.id = CAST(:b AS UUID) AND b.user_email = :e "
         "AND (SELECT count(*) FROM tasks.site_chatbot_action x WHERE x.bot_id = b.id) < :most "
         "RETURNING a.id::text AS id",
         {"e": email, "b": bid, "k": a["kind"], "n": a["name"], "w": a["use_when"],
          "r": a.get("rows", ""), "u": a.get("url", ""), "wid": a.get("webhook_id"),
-         "ins": a.get("instruction", ""),
+         "ins": a.get("instruction", ""), "ta": a.get("tool_app", ""), "tn": a.get("tool_name", ""),
+         "tf": json.dumps(a.get("tool_fixed") or {}),
          "s": "sbw_" + secrets.token_urlsafe(24) if a["kind"] == "webhook" else "",
          "most": MAX_ACTIONS})
     if not rows:
@@ -295,7 +316,16 @@ async def update(email: str, bid: str, aid: str, body: dict) -> dict:
         raise Invalid("Add the https address the details are sent to.")
     if kind == "webhook" and "webhook_id" in a and not a["webhook_id"]:
         raise Invalid("Pick the webhook the details are sent to.")
-    sets = [f"{k} = CAST(:{k} AS UUID)" if k == "webhook_id" else f"{k} = :{k}" for k in a]
+    if "tool_fixed" in a:
+        import site_action_tool
+        if kind != "tool":
+            raise Invalid("Only an action that uses one of your apps has a place it goes.")
+        a["tool_fixed"] = json.dumps(site_action_tool.check(
+            current[0]["tool_app"], current[0]["tool_name"], a["tool_fixed"]))
+    a.pop("tool_app", None)                 # a tool action keeps its tool
+    a.pop("tool_name", None)
+    sets = [f"{k} = CAST(:{k} AS UUID)" if k == "webhook_id"
+            else f"{k} = CAST(:{k} AS JSONB)" if k == "tool_fixed" else f"{k} = :{k}" for k in a]
     if sets:
         await bots._run(
             f"UPDATE tasks.site_chatbot_action a SET {', '.join(sets)}, updated_at = now() "
@@ -334,6 +364,15 @@ async def _spend_send(aid: str) -> bool:
     return bool(rows)
 
 
+async def _spend_run(aid: str) -> bool:
+    rows = await bots._run(
+        "UPDATE tasks.site_chatbot_action SET ran = CASE WHEN ran_day = current_date "
+        "THEN ran + 1 ELSE 1 END, ran_day = current_date WHERE id = CAST(:a AS UUID) "
+        "AND (ran_day IS NULL OR ran_day <> current_date OR ran < :cap) RETURNING ran",
+        {"a": aid, "cap": TOOL_RUNS_PER_DAY})
+    return bool(rows)
+
+
 async def send(bot: dict, aid: str, body: dict, *, preview: bool = False) -> str:
     """A visitor's form for a webhook action. Returns what the visitor is
     told; raises Invalid with a sentence for them."""
@@ -342,6 +381,11 @@ async def send(bot: dict, aid: str, body: dict, *, preview: bool = False) -> str
     if not actions or not asks_form(actions[0]):
         raise Invalid("Sorry, that is not available any more.")
     action = actions[0]
+    if action["kind"] == "tool":
+        import site_action_tool
+        if preview:
+            return "Preview: this would use your app. Nothing was sent."
+        return await site_action_tool.run(bot, action, body)
     if site_leads.is_bot(body):
         return site_leads.thanks(bot["name"], "")
     try:

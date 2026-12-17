@@ -32,6 +32,8 @@ The owner, signed in:
     POST   /api/tasks/sitebots/{id}/webhooks          {name, url}
     PATCH  /api/tasks/sitebots/{id}/webhooks/{wid}    name, url (the secret never changes)
     DELETE /api/tasks/sitebots/{id}/webhooks/{wid}    {deleted, used_by}; its send actions go off
+    GET    /api/tasks/sitebots/{id}/action-tools      the apps an action may use (site_action_tool)
+    POST   /api/tasks/sitebots/{id}/actions/{aid}/try-fill  what a form would become; runs nothing
     POST   /api/tasks/sitebots/{id}/webhooks/{wid}/test  a signed sitebot.test event
 
 A visitor, from the owner's site (public; the key only names the chatbot):
@@ -234,6 +236,44 @@ async def try_action(bid: str, aid: str, body: LeadBody,
         return {"thanks": await site_actions.send(bot, aid, body.model_dump(), preview=True)}
     except site_actions.Invalid as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+# --- an action that uses one of the owner's apps (site_action_tool, 2026-12-17) ----
+
+async def _connected(email: str) -> set:
+    import routes_agents
+    return await routes_agents._connected_providers(email)
+
+
+@router.get("/sitebots/{bid}/action-tools")
+async def action_tools(bid: str, user: CurrentUser = Depends(current_user)):
+    """The apps an action may use for this owner, and the ones to connect first."""
+    import site_action_tool
+    await _mine(user.email, bid)
+    connected = await _connected(user.email)
+    return {"apps": site_action_tool.choices(connected),
+            "not_connected": [a for a in site_action_tool.apps() if a not in connected]}
+
+
+@router.post("/sitebots/{bid}/actions/{aid}/try-fill")
+async def try_fill(bid: str, aid: str, body: LeadBody,
+                   user: CurrentUser = Depends(current_user)):
+    """What a visitor's form would become, for the editor's Try it. Runs nothing."""
+    import site_action_tool
+    if not bots.is_id(aid):
+        raise HTTPException(status_code=404, detail="That action was not found.")
+    bot = await _mine(user.email, bid)
+    found = [a for a in await site_actions.list_for(user.email, bid) if a["id"] == aid]
+    if not found:
+        raise HTTPException(status_code=404, detail="That action was not found.")
+    if found[0]["kind"] != "tool":
+        raise HTTPException(status_code=400, detail="Only an action that uses one of your apps can be tried this way.")
+    try:
+        return {"args": await site_action_tool.fill(bot, found[0], body.model_dump())}
+    except site_actions.Invalid as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception:                                       # noqa: BLE001
+        raise HTTPException(status_code=502, detail="The fill did not work just now. Try again in a minute.") from None
 
 
 # --- saved webhooks (site_webhooks, 2026-12-17) ------------------------------------
