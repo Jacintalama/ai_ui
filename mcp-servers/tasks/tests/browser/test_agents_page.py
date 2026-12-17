@@ -183,6 +183,7 @@ def page(browser, tmp_path):
     sent = []
     sitebots = []
     webhooks = []
+    pg_extra_actions = []
 
     def route(r):
         url = r.request.url
@@ -212,9 +213,14 @@ def page(browser, tmp_path):
         # its GETs are infrastructure like the memory counts. Making one is
         # something the user did, and is recorded.
         elif "/api/tasks/sitebots" in url and r.request.method == "GET":
-            body = ({"actions": ACTIONS} if url.endswith("/actions")
+            body = ({"actions": ACTIONS + pg_extra_actions} if url.endswith("/actions")
+                    else ACTION_TOOLS if url.endswith("/action-tools")
                     else {"webhooks": list(webhooks)} if url.endswith("/webhooks")
                     else {"bots": list(sitebots)})
+        elif url.endswith("/try-fill"):
+            sent.append({"url": url, "method": "POST", "body": r.request.post_data})
+            body = {"args": {"name": "Ana Cruz, Saturday", "description": "Tasting request",
+                             "list_id": "list-123"}}
         # Saved webhooks (2026-12-17): every change is something the user did.
         elif "/webhooks" in url:
             sent.append({"url": url, "method": r.request.method, "body": r.request.post_data})
@@ -265,6 +271,7 @@ def page(browser, tmp_path):
     pg.sent = sent
     pg.sitebots = sitebots
     pg.webhooks = webhooks
+    pg.extra_actions = pg_extra_actions
     yield pg
     pg.close()
     srv.shutdown()
@@ -2341,6 +2348,14 @@ def test_bare_on_its_own_is_the_ordinary_page(page):
 SITEBOT = {"id": "6f1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "name": "<b>Rosa</b>'s Bakery",
            "site_url": "https://rosasbakery.com", "agent_id": "agent-mine-a1b2",
            "enabled": True, "public_key": "sb_pub", "hook_key": "sbh_secret"}
+ACTION_TOOLS = {"apps": [{"app": "trello", "tools": [
+    {"name": "create_card", "says": "Add a Trello card", "summary": "Create a card.",
+     "place": [{"name": "list_id", "says": "Trello list id"}], "fills": ["name", "description"]}]}],
+    "not_connected": ["hubspot", "airtable"]}
+TOOL_ACTION = {"id": "7a1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5c", "kind": "tool", "name": "Book a tasting",
+               "enabled": True, "use_when": "wants a tasting", "rows": "", "instruction": "Their name and day",
+               "webhook_id": None, "webhook_name": None, "tool_app": "trello",
+               "tool_name": "create_card", "tool_fixed": {"list_id": "list-123"}}
 ACTIONS = [{"id": "7a1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "kind": "list",
             "name": "Our services", "enabled": True, "use_when": "asks what we offer",
             "rows": "Cakes from $30\nBread from $4", "instruction": "", "webhook_id": None,
@@ -2656,3 +2671,47 @@ def test_an_action_is_switched_off_and_deleted_from_its_row(page):
     card.locator("li[data-aid]").first.get_by_role("button", name="Delete").click()
     assert 'Delete the action "Our services"?' in said[0]
     assert [x for x in page.sent if x["method"] == "DELETE"] == []
+
+
+# --- an action that uses one of my apps (2026-12-17, stage 3) ---------------------
+
+def test_an_app_action_picks_the_app_what_it_adds_and_where(page):
+    card = _acts_tab(page)
+    card.get_by_role("button", name="+ Add action").click()
+    page.fill("#act-name", "Book a tasting")
+    page.fill("#act-when", "wants a tasting")
+    page.get_by_label("Use one of my apps").check()
+    page.wait_for_selector("#act-tool option", state="attached")
+    assert "Connect HubSpot or Airtable in Connections" in page.locator("#act-editor").inner_text()
+    page.select_option("#act-tool", label="Trello: Add a Trello card")
+    page.fill("#act-fixed-list_id", "list-123")
+    page.fill("#act-instruction", "A card with their name and the day")
+    page.locator("#act-save").click()
+    page.wait_for_selector("#act-editor", state="hidden")
+    sent = _posted(page, "POST")[0]
+    assert sent["kind"] == "tool" and sent["tool_app"] == "trello" and sent["tool_name"] == "create_card"
+    assert sent["tool_fixed"] == {"list_id": "list-123"}
+
+
+def test_an_app_action_needs_where_it_goes(page):
+    card = _acts_tab(page)
+    card.get_by_role("button", name="+ Add action").click()
+    page.fill("#act-name", "Book a tasting")
+    page.get_by_label("Use one of my apps").check()
+    page.wait_for_selector("#act-tool option", state="attached")
+    page.select_option("#act-tool", label="Trello: Add a Trello card")
+    page.locator("#act-save").click()
+    assert _posted(page, "POST") == []
+    assert page.evaluate("document.activeElement.id") == "act-fixed-list_id"
+
+
+def test_try_it_shows_what_would_be_added_and_adds_nothing(page):
+    page.extra_actions.append(dict(TOOL_ACTION))
+    card = _acts_tab(page)
+    card.locator("li[data-aid]").nth(1).get_by_role("button", name="Edit").click()
+    assert page.input_value("#act-fixed-list_id") == "list-123"
+    assert page.locator("#act-tool").is_disabled()
+    page.locator("#act-try").click()
+    page.wait_for_selector("#act-tried:has-text('Nothing was added')")
+    shown = page.locator("#act-tried").inner_text()
+    assert "Ana Cruz, Saturday" in shown and "Nothing was added" in shown

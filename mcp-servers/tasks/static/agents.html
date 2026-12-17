@@ -585,7 +585,9 @@
   .act-editor .site-in { width: 100%; box-sizing: border-box; }
   .act-editor textarea.site-in { resize: vertical; }
   .act-editor .opt { color: var(--muted); font-weight: 400; }
-  .act-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .act-kinds { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .act-editor select.site-in, .act-editor textarea.site-in { font-size: 13px; }
+  .act-tried { white-space: pre-line; margin-top: 8px; }
   .act-editor .act-kind { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 11px;
     font-weight: 400; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
     cursor: pointer; }
@@ -2191,9 +2193,65 @@
     var ACT_KINDS = [
       ["list", "Show a list", "Rows you type, like services, prices or hours."],
       ["lead", "Take their details", "A short form for their name, email or phone."],
-      ["webhook", "Send to a webhook", "They fill a short form and it goes to your webhook."]
+      ["webhook", "Send to a webhook", "They fill a short form and it goes to your webhook."],
+      ["tool", "Use one of my apps", "Adds a card, task, row or contact in an app you connected."]
     ];
+    var APP_NAMES = { airtable: "Airtable", asana: "Asana", clickup: "ClickUp", github: "GitHub",
+      hubspot: "HubSpot", jira: "Jira", linear: "Linear", monday: "monday.com", todoist: "Todoist",
+      trello: "Trello", zapier: "Zapier" };
+    function appName(id) { return APP_NAMES[id] || id; }
+    function orList(names) {
+      return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " or " + names[names.length - 1];
+    }
+    var actTools = {};          // per chatbot: what /action-tools said
+    async function loadActTools(b) {
+      if (!actTools[b.id]) {
+        try { actTools[b.id] = await getJson("/api/tasks/sitebots/" + encodeURIComponent(b.id) + "/action-tools"); }
+        catch (e) { actTools[b.id] = null; }
+      }
+      return actTools[b.id] || { apps: [], not_connected: [] };
+    }
+    function toolOf(b, value) {
+      var parts = String(value || "").split("|"), t = actTools[b.id];
+      var app = t && t.apps.filter(function (a) { return a.app === parts[0]; })[0];
+      return app && app.tools.filter(function (x) { return x.name === parts[1]; })[0];
+    }
+    async function paintToolPane(b, a) {
+      var got = await loadActTools(b);
+      var sel = document.getElementById("act-tool");
+      if (!sel) return;
+      var opts = [];
+      got.apps.forEach(function (app) {
+        app.tools.forEach(function (t) {
+          opts.push('<option value="' + esc(app.app + "|" + t.name) + '">'
+            + esc(appName(app.app) + ": " + t.says) + "</option>");
+        });
+      });
+      sel.innerHTML = opts.join("");
+      var none = document.getElementById("act-tool-none");
+      none.hidden = opts.length > 0;
+      sel.hidden = !opts.length;
+      var later = got.not_connected.map(appName);
+      document.getElementById("act-tool-more").textContent = later.length
+        ? "Connect " + orList(later) + " in Connections to use them here." : "";
+      if (a && a.kind === "tool") sel.value = a.tool_app + "|" + a.tool_name;
+      sel.disabled = !!(a && a.kind === "tool");     // an action keeps its app
+      paintPlace(b, a);
+    }
+    function paintPlace(b, a) {
+      var t = toolOf(b, document.getElementById("act-tool").value);
+      var fixed = (a && a.kind === "tool" && a.tool_fixed) || {};
+      document.getElementById("act-fixed").innerHTML = (t ? t.place : []).map(function (p) {
+        return '<label for="act-fixed-' + esc(p.name) + '">' + esc(p.says) + "</label>"
+          + '<input class="site-in" type="text" maxlength="200" data-place="' + esc(p.name)
+          + '" id="act-fixed-' + esc(p.name) + '" value="' + esc(fixed[p.name] || "") + '">';
+      }).join("");
+    }
     function actLine(a) {
+      if (a.kind === "tool") {
+        return "adds to " + esc(appName(a.tool_app)) + (a.webhook_name ? ", also sends to " + esc(a.webhook_name) : "")
+          + (a.enabled ? "" : ", off");
+      }
       var also = a.webhook_name && a.kind !== "webhook" ? ", also sends to " + a.webhook_name
         : (a.kind === "webhook" && a.webhook_name ? " " + a.webhook_name : "");
       return esc(SITE_KIND[a.kind] || a.kind) + esc(also) + (a.enabled ? "" : ", off");
@@ -2243,13 +2301,20 @@
         + (hooks.length ? '<select class="site-in" id="act-hook">' + hookOptions(b) + "</select>"
             : '<div class="hint">Add a webhook below first, then pick it here.</div>')
         + "</div>"
-        + '<label for="act-instruction">Reply instruction <span class="opt">(optional)</span></label>'
+        + '<div class="act-pane" data-for="tool" hidden><label for="act-tool">What should it add?</label>'
+        + '<select class="site-in" id="act-tool"></select>'
+        + '<div class="hint" id="act-tool-none" hidden>Connect an app in Connections first, like Trello, '
+        + "HubSpot or Airtable.</div>"
+        + '<div id="act-fixed"></div><div class="hint" id="act-tool-more"></div></div>'
+        + '<label for="act-instruction" id="act-instruction-label">Reply instruction <span class="opt">(optional)</span></label>'
         + '<input class="site-in" id="act-instruction" type="text" maxlength="500" '
         + 'placeholder="Say delivery is free over $50">'
         + '<div id="act-also-row"><label for="act-also">Also trigger a webhook <span class="opt">(optional)</span></label>'
         + '<select class="site-in" id="act-also">' + hookOptions(b, "None") + "</select></div>"
         + '<div class="site-row"><button class="btn primary" type="button" id="act-save">Save action</button>'
         + '<button class="btn" type="button" id="act-cancel">Cancel</button></div>'
+        + '<button class="btn" type="button" id="act-try" hidden>Try it</button></div>'
+        + '<div class="hint act-tried" id="act-tried" role="status" hidden></div>'
         + '<div class="hint" id="act-say" role="status"></div></div>';
     }
     var actEditing = null;      // the action being edited, or null for a new one
@@ -2263,6 +2328,17 @@
         p.hidden = p.dataset.for !== kind;
       });
       document.getElementById("act-also-row").hidden = kind === "webhook";
+      var tool = kind === "tool";
+      document.getElementById("act-instruction-label").innerHTML = tool
+        ? 'What should it write? <span class="opt">(optional)</span>'
+        : 'Reply instruction <span class="opt">(optional)</span>';
+      document.getElementById("act-instruction").placeholder = tool
+        ? "A card titled with their name and the day they asked for"
+        : "Say delivery is free over $50";
+      if (tool && !document.getElementById("act-tool").options.length) {
+        var b = siteOf(editingId);
+        if (b) paintToolPane(b, actEditing);
+      }
     }
     function openActEditor(a) {
       actEditing = a || null;
@@ -2281,6 +2357,9 @@
       if (hook && a && a.kind === "webhook" && a.webhook_id) hook.value = a.webhook_id;
       document.getElementById("act-also").value = a && a.kind !== "webhook" ? (a.webhook_id || "") : "";
       document.getElementById("act-say").textContent = "";
+      document.getElementById("act-tried").hidden = true;
+      document.getElementById("act-try").hidden = !(a && a.kind === "tool");
+      document.getElementById("act-tool").innerHTML = "";
       showActPanes();
       document.getElementById("act-name").focus();
     }
@@ -2326,6 +2405,21 @@
             body.rows = rows.value;
           }
           body.instruction = document.getElementById("act-instruction").value.trim();
+          if (kind === "tool") {
+            var picked = document.getElementById("act-tool").value;
+            if (!picked) { say.textContent = "Connect an app in Connections first."; return; }
+            var fixed = {}, empty = null;
+            document.querySelectorAll("#act-fixed input[data-place]").forEach(function (i) {
+              if (!i.value.trim() && !empty) empty = i;
+              fixed[i.dataset.place] = i.value.trim();
+            });
+            if (empty) { empty.focus(); return; }
+            body.tool_fixed = fixed;
+            if (!actEditing) {
+              body.tool_app = picked.split("|")[0];
+              body.tool_name = picked.split("|")[1];
+            }
+          }
           if (kind === "webhook") {
             var hook = document.getElementById("act-hook");
             if (!hook) { say.textContent = "Add a webhook below first, then pick it here."; return; }
@@ -2340,6 +2434,21 @@
             await actCall(b, "POST", "", Object.assign({ kind: kind }, body));
           }
           await actsChanged(b);
+        } else if (t.id === "act-try" && actEditing) {
+          var tried = document.getElementById("act-tried");
+          tried.hidden = false;
+          tried.textContent = "Trying with a sample visitor...";
+          t.disabled = true;
+          var d = await actCall(b, "POST", "/" + encodeURIComponent(actEditing.id) + "/try-fill", {
+            name: "Ana Cruz", email: "ana@example.com", phone: "",
+            message: "Could I book a tasting on Saturday?", page: "", company_site: "" });
+          t.disabled = false;
+          var args = d.args || {};
+          tried.textContent = "With a sample visitor (Ana, asking for Saturday), it would send:\n"
+            + Object.keys(args).map(function (k) {
+                var v = args[k];
+                return k + ": " + (typeof v === "object" ? JSON.stringify(v) : String(v));
+              }).join("\n") + "\nNothing was added.";
         } else if (a && t.dataset.actRow === "edit") {
           openActEditor(a);
         } else if (a && t.dataset.actRow === "toggle") {
@@ -2606,6 +2715,7 @@
     }
     document.addEventListener("change", function (ev) {
       if (ev.target.name === "act-kind") showActPanes();
+      if (ev.target.id === "act-tool") { var b = siteOf(editingId); if (b) paintPlace(b, null); }
     });
     function siteOf(agentId) {
       return siteBots.filter(function (x) { return x.agent_id === agentId; })[0];
