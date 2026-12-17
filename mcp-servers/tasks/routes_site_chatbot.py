@@ -55,6 +55,8 @@ same: 404, so a key says nothing about whether it exists.
 """
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -64,6 +66,8 @@ import site_webhooks
 import site_chatbot as bots
 import site_leads
 from auth import CurrentUser, current_user
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -269,11 +273,16 @@ async def try_fill(bid: str, aid: str, body: LeadBody,
     if found[0]["kind"] != "tool":
         raise HTTPException(status_code=400, detail="Only an action that uses one of your apps can be tried this way.")
     try:
-        return {"args": await site_action_tool.fill(bot, found[0], body.model_dump())}
+        # bots.get does not select user_email: the owner is the signed-in person.
+        return {"args": await site_action_tool.fill(dict(bot, user_email=user.email), found[0],
+                                                    body.model_dump())}
     except site_actions.Invalid as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    except Exception:                                       # noqa: BLE001
-        raise HTTPException(status_code=502, detail="The fill did not work just now. Try again in a minute.") from None
+    except Exception as exc:                                # noqa: BLE001
+        # The type only: a message can carry a token. 503, not 502, which
+        # Cloudflare swaps for its own page, losing the sentence.
+        logger.warning("site chatbot %s: try-fill failed (%s)", bid, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The fill did not work just now. Try again in a minute.") from None
 
 
 # --- saved webhooks (site_webhooks, 2026-12-17) ------------------------------------

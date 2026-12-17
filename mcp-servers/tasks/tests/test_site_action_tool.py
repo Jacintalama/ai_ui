@@ -186,7 +186,10 @@ def client(monkeypatch):
     app.dependency_overrides[current_user] = lambda: CurrentUser(email="owner@example.com")
 
     async def get(email, bid):
-        return dict(BOT, id=bid) if email == "owner@example.com" else None
+        # As the real bots.get: its columns do not include user_email (the
+        # live Try it failed on exactly that, 2026-12-17).
+        mine = {k: v for k, v in BOT.items() if k != "user_email"}
+        return dict(mine, id=bid) if email == "owner@example.com" else None
     monkeypatch.setattr(routes_site_chatbot.bots, "get", get)
     monkeypatch.setattr(routes_site_chatbot, "_connected", lambda e: asyncio.sleep(0, {"trello"}))
     return TestClient(app)
@@ -206,6 +209,11 @@ def test_try_fill_runs_nothing_and_shows_the_arguments(client, monkeypatch, runn
     r = client.post(f"/sitebots/{BOT['id']}/actions/{CARD['id']}/try-fill", json=FORM)
     assert r.status_code == 200 and r.json()["args"]["list_id"] == "list-123"
     assert calls == []
+
+
+def test_bots_get_has_no_owner_email_so_the_route_must_supply_it():
+    import site_chatbot
+    assert "user_email" not in site_chatbot._COLS
 
 
 def test_try_fill_of_a_list_action_is_refused(client, monkeypatch):
