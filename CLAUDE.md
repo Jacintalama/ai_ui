@@ -548,6 +548,13 @@ Every owner query joins `site_chatbot` on `user_email`; a lead's Discord line
 carries no details (a thread can be read by others), the `sitebot.lead` event
 does (the hook is the owner's own URL). A lead stays until the owner deletes
 it; `sweep_loop` deletes chats past 30 days hourly.
+To try one as a visitor, `scripts/sitebot_test_site.py` serves a made-up
+bakery at `http://bakery.localhost:8765` with the real bubble on every page
+(`serve`), or asks questions in a browser and prints the answers (`check`).
+A domain must look like `name.tld`, so plain `localhost` is refused; add
+`bakery.localhost` to the chatbot's sites first. The Advanced tab of Edit
+agent is the owner's one place for it (2026-12-18): what it knows, the
+code, actions, a test chat, and chats, webhooks, look and limits under More.
 
 ### Automation: run an agent from outside (2026-10-27)
 `POST /api/tasks/agents/run` with `Authorization: Bearer iok_...` runs one of
