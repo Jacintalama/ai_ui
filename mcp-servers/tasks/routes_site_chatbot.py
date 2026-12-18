@@ -147,6 +147,16 @@ async def change(bid: str, body: dict, user: CurrentUser = Depends(current_user)
         raise _refused(exc) from None
 
 
+@router.post("/sitebots/{bid}/test-page")
+async def test_page(bid: str, user: CurrentUser = Depends(current_user)):
+    """A page with the chatbot on it, to try it as a visitor (site_test_page.py)."""
+    import site_test_page
+    try:
+        return await site_test_page.make(user.email, bid)
+    except bots.Refused as exc:
+        raise _refused(exc) from None
+
+
 @router.post("/sitebots/{bid}/reread")
 async def reread(bid: str, user: CurrentUser = Depends(current_user)):
     try:

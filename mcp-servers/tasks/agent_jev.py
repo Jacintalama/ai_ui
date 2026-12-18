@@ -632,6 +632,14 @@ TOOL_NOTES = {
     "agents": "asking the person's agents a question",
     "agent_builder": "making new AI agents or a team of agents for the "
                      "person, or listing their agents",
+    # 2026-12-18: asked "is my website chatbot switched on, how many chats and
+    # leads, where do the chats go?", the main chat had nothing for it and
+    # answered about an App Builder app and an Airtable table.
+    "sitebots": "the person's website chatbot: the chat bubble on their own "
+                "website that answers visitors as one of their agents. Whether it "
+                "is on, its chats and leads and the sheet they go into, putting an "
+                "agent on their website, a test page to try it, switching it on or "
+                "off, its greeting, name, colour, sites or daily limit",
     "automations": "rules that run one of the person's agents each time "
                    "something happens or arrives (an email from somebody, a "
                    "card on a Trello list, a lead, a form, a webhook), not on "
