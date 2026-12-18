@@ -223,3 +223,13 @@ def test_try_fill_of_a_list_action_is_refused(client, monkeypatch):
     monkeypatch.setattr(acts, "list_for", lambda e, b: asyncio.sleep(0, [dict(CARD, kind="list")]))
     r = client.post(f"/sitebots/{BOT['id']}/actions/{CARD['id']}/try-fill", json=FORM)
     assert r.status_code == 400
+
+
+def test_the_fill_keeps_the_visitors_days_and_numbers_as_written():
+    """Live 2026-12-18: without this line a fill lost "Saturday" or added
+    another weekday in 2 of 6 tries; with it, 6 of 6 kept them."""
+    tool = tool_act.tool_of("trello", "create_card")
+    spec = tool_act.SITE_TOOLS[("trello", "create_card")]
+    system = tool_act.fill_prompt(tool, spec, "", {"message": "Saturday"})[0]["content"]
+    assert tool_act.EXACT in system
+    assert "days, dates, times, numbers and amounts exactly" in tool_act.EXACT
