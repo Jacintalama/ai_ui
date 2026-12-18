@@ -101,3 +101,29 @@ async def test_the_list_for_one_agent_is_filtered_in_the_query(db):
     await bots.list_for("o@example.com", "agent-mine")
     sql, p = db[-1]
     assert "AND agent_id = :a" in sql and p == {"e": "o@example.com", "a": "agent-mine"}
+
+
+# --- the agent's voice (2026-12-18) ------------------------------------------------
+# Open WebUI keeps public.model.params as TEXT: `params->>'system'` raised on
+# every call, so "Answer as this agent" never had the agent's instructions.
+
+def test_the_agents_instructions_are_read_from_params_text():
+    from site_chatbot import system_of
+    assert system_of('{"system": "You are Nora.", "temperature": 0.2}') == "You are Nora."
+    assert system_of({"system": "Dict too."}) == "Dict too."
+    for bad in (None, "", "not json", "[1, 2]", '{"system": 5}', '{"other": "x"}'):
+        assert system_of(bad) == ""
+
+
+async def test_the_agents_voice_asks_for_params_as_text(monkeypatch):
+    import site_chatbot as bots
+    seen = []
+
+    async def run(sql, params):
+        seen.append(sql)
+        return [{"name": "Nora", "params": '{"system": "Plan the day."}'}]
+
+    monkeypatch.setattr(bots, "_run", run)
+    got = await bots._agent_voice("owner@example.com", "agent-nora-a102")
+    assert got == {"name": "Nora", "instructions": "Plan the day."}
+    assert "->>" not in seen[0] and "params::text" in seen[0]

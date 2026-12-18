@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import json
 import logging
 import random
 import re
@@ -99,12 +100,27 @@ async def _owns_agent(email: str, agent_id: str) -> bool:
 async def _agent_voice(email: str, agent_id: str) -> dict | None:
     """The agent's name and instructions, for a chatbot that answers as it.
     Only the owner's own agent: the same check as _owns_agent."""
+    # Open WebUI keeps `params` as TEXT, so `params->>'system'` failed on every
+    # call (found 2026-12-18): an agent's voice was never used and the sheet
+    # was named for the chatbot. Read the text and parse it here.
     rows = await _run(
-        "SELECT m.name, COALESCE(m.params->>'system', '') AS instructions "
+        "SELECT m.name, m.params::text AS params "
         "FROM public.model m JOIN public.user u ON u.id = m.user_id "
         "WHERE lower(u.email) = lower(:e) AND m.id = :a LIMIT 1",
         {"e": email, "a": agent_id})
-    return rows[0] if rows else None
+    if not rows:
+        return None
+    return {"name": rows[0]["name"], "instructions": system_of(rows[0].get("params"))}
+
+
+def system_of(params) -> str:
+    """The agent's instructions from Open WebUI's params, or "" for anything else."""
+    try:
+        got = json.loads(params) if isinstance(params, str) else params
+    except (ValueError, TypeError):
+        return ""
+    system = got.get("system") if isinstance(got, dict) else None
+    return system if isinstance(system, str) else ""
 
 
 async def _token_for(email: str) -> str:
