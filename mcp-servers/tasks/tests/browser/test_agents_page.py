@@ -2843,3 +2843,18 @@ def test_more_shows_how_many_new_leads(page):
     _site_tab(page)
     _more(page)
     assert "2 new" in page.locator("#form-site-more").inner_text()
+
+
+def test_try_it_shows_bold_and_bullets_like_the_bubble(page):
+    page.route("**/sitebots/*/ask", lambda r: r.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"answer": "Here you go.\n\n**Our prices**\n- Cakes <i>from</i> $30",
+                         "offer_contact": False})))
+    _site_tab(page)
+    page.fill("#form-site-ask", "Prices?")
+    page.locator("#form-site-send").click()
+    bot = page.locator(".try-msg.bot")
+    bot.wait_for()
+    assert bot.locator("b").inner_text() == "Our prices"
+    assert "\u2022 Cakes <i>from</i> $30" in bot.inner_text()      # their HTML stays text
+    assert bot.locator("i").count() == 0
