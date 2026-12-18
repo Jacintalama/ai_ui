@@ -167,12 +167,14 @@ def saved_pdf_workflow(page, agent, doc, other):
         knowledge.goto(BASE + "/tasks/static/agent-knowledge.html?agent=" + agent)
         source = knowledge.get_by_role("button", name=doc["title"], exact=True)
         source.click()
+        editor = knowledge.get_by_role("dialog", name="Edit source")
+        expect(editor).to_be_visible()
         revised = replace(original, quote="The archives close at seven.")
-        knowledge.get_by_label("Document", exact=True).set_input_files({
+        editor.get_by_label("Document", exact=True).set_input_files({
             "name": "updated-facilities.pdf", "mimeType": "application/pdf",
             "buffer": facilities_pdf([revised]),
         })
-        knowledge.get_by_role("button", name="Save", exact=True).click()
+        editor.get_by_role("button", name="Save", exact=True).click()
         expect(knowledge.get_by_role("status")).to_have_text("Source saved.")
         check_unavailable(page, saved, path, 409, original.quote)
         fresh, _ = inspect(page, revised, path, doc["version"] + 1)
