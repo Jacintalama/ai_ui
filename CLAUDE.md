@@ -554,7 +554,9 @@ bakery at `http://bakery.localhost:8765` with the real bubble on every page
 A domain must look like `name.tld`, so plain `localhost` is refused; add
 `bakery.localhost` to the chatbot's sites first. The Advanced tab of Edit
 agent is the owner's one place for it (2026-12-18): what it knows, the
-code, actions, a test chat, and chats, webhooks, look and limits under More.
+code and actions, with chats, webhooks, look and limits under More. A
+Preview tab beside it mounts the visitor's own bubble (`IOSiteBot.mount`,
+inline) on the owner's preview routes, so nothing is kept or sent on.
 
 ### Automation: run an agent from outside (2026-10-27)
 `POST /api/tasks/agents/run` with `Authorization: Bearer iok_...` runs one of
