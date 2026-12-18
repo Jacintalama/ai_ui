@@ -239,6 +239,20 @@ def page(browser, tmp_path):
                 gone = [w for w in webhooks if w["id"] == wid][0]
                 webhooks.remove(gone)
                 body = {"deleted": True, "used_by": gone["used_by"]}
+        # The chatbot itself (2026-12-18): saved, read again, and tried.
+        elif "/api/tasks/sitebots/" in url and url.rstrip("/").split("/")[-1] in ("ask", "reread") \
+                or ("/api/tasks/sitebots/" in url and r.request.method == "PATCH"
+                    and "/actions" not in url):
+            sent.append({"url": url, "method": r.request.method, "body": r.request.post_data})
+            if url.endswith("/ask"):
+                body = {"answer": "We open at 7am.", "offer_contact": False}
+            elif url.endswith("/reread"):
+                body = {"facts": "Fresh facts from the site.", "pages_read": 3, "pages": []}
+            else:
+                changes = json.loads(r.request.post_data)
+                bot = sitebots[0]
+                bot.update(changes)
+                body = bot
         elif url.endswith("/api/tasks/sitebots") and r.request.method == "POST":
             made = json.loads(r.request.post_data)
             sent.append({"url": url, "method": "POST", "body": r.request.post_data})
@@ -2347,7 +2361,10 @@ def test_bare_on_its_own_is_the_ordinary_page(page):
 
 SITEBOT = {"id": "6f1c1b7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "name": "<b>Rosa</b>'s Bakery",
            "site_url": "https://rosasbakery.com", "agent_id": "agent-mine-a1b2",
-           "enabled": True, "public_key": "sb_pub", "hook_key": "sbh_secret"}
+           "enabled": True, "public_key": "sb_pub", "hook_key": "sbh_secret",
+           "facts": "We bake cakes and bread.", "greeting": "Hi there!", "colour": "#0e7490",
+           "domains": ["rosasbakery.com"], "daily_cap": 200, "as_agent": False,
+           "collect_leads": True, "keep_chats": True, "new_leads": 2}
 ACTION_TOOLS = {"apps": [{"app": "trello", "tools": [
     {"name": "create_card", "says": "Add a Trello card", "summary": "Create a card.",
      "place": [{"name": "list_id", "says": "Trello list id"}], "fills": ["name", "description"]}]}],
@@ -2466,8 +2483,10 @@ def test_advanced_holds_the_embed_code_the_actions_and_the_webhook(page):
     assert page.input_value("#form-site-hookurl").endswith("/api/tasks/sitebot/hook/sbh_secret")
     assert "Our services (shows a list)" in block.inner_text()
     assert block.locator("b b").count() == 0          # a hostile site name stays text
-    block.get_by_role("button", name="Website settings").click()
-    assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=setup")
+    assert block.get_by_role("button", name="Website settings").count() == 0
+    _more(page)
+    page.locator("#form-site-chats").click()
+    assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=leads")
 
 
 def test_new_agent_has_no_tabs_and_no_website_part(page):
@@ -2487,7 +2506,7 @@ def test_an_agent_with_no_website_is_put_on_one_from_advanced(page):
     assert [x for x in page.sent if "sitebots" in x["url"]] == []
     page.fill("#form-site-url", "rosasbakery.com")
     block.get_by_role("button", name="Put on my website").click()
-    page.wait_for_selector("#form-site-code")
+    page.wait_for_selector("#form-site-code", state="attached")
     made = [x for x in page.sent if x["url"].endswith("/api/tasks/sitebots")]
     assert json.loads(made[0]["body"]) == {"url": "rosasbakery.com",
                                            "agent_id": "agent-mine-second-c5d6"}
@@ -2500,7 +2519,7 @@ def test_edit_opened_from_the_address_shows_the_website_once_it_loads(page):
     page.goto(page.url.split("?")[0] + "?edit=agent-mine-a1b2&bare=1")
     page.wait_for_selector("#agent-form", state="visible")
     _advanced(page)
-    page.wait_for_selector("#form-site-code")
+    page.wait_for_selector("#form-site-code", state="attached")
     assert 'data-key="sb_pub"' in page.input_value("#form-site-code")
 
 
@@ -2516,6 +2535,7 @@ def _hooks_tab(page, *hooks):
     _with_site(page)
     _edit(page)
     _advanced(page)
+    _more(page)
     return page.locator("#form-hooks-card")
 
 
@@ -2648,7 +2668,7 @@ def test_a_webhook_action_with_no_saved_webhooks_says_add_one_first(page):
     card = _acts_tab(page)
     card.get_by_role("button", name="+ Add action").click()
     page.get_by_label("Send to a webhook").check()
-    assert "Add a webhook below first" in page.locator("#act-editor").inner_text()
+    assert "Add a webhook first (under More, Webhooks)" in page.locator("#act-editor").inner_text()
 
 
 def test_a_list_action_can_also_trigger_a_webhook(page):
@@ -2663,11 +2683,13 @@ def test_a_list_action_can_also_trigger_a_webhook(page):
 def test_an_action_is_switched_off_and_deleted_from_its_row(page):
     card = _acts_tab(page)
     row = card.locator("li[data-aid]").first
+    row.get_by_label("More for Our services").click()
     row.get_by_role("button", name="Switch off").click()
     page.wait_for_function("() => true")
     assert _posted(page, "PATCH")[-1] == {"enabled": False}
     said = []
     page.once("dialog", lambda d: (said.append(d.message), d.dismiss()))
+    card.locator("li[data-aid]").first.get_by_label("More for Our services").click()
     card.locator("li[data-aid]").first.get_by_role("button", name="Delete").click()
     assert 'Delete the action "Our services"?' in said[0]
     assert [x for x in page.sent if x["method"] == "DELETE"] == []
@@ -2715,3 +2737,109 @@ def test_try_it_shows_what_would_be_added_and_adds_nothing(page):
     page.wait_for_selector("#act-tried:has-text('Nothing was added')")
     shown = page.locator("#act-tried").inner_text()
     assert "Ana Cruz, Saturday" in shown and "Nothing was added" in shown
+
+
+# --- Advanced as steps (2026-12-18) -------------------------------------------
+# Owner: "the ui isnt really user friendly.. and what is the website settings
+# for?" One page in steps, the rarely used parts folded under More.
+
+def _more(page):
+    if page.locator("#form-site-more").get_attribute("open") is None:
+        page.locator("#form-site-more > summary").click()
+
+
+def _site_tab(page):
+    _with_site(page)
+    _edit(page)
+    _advanced(page)
+    return page.locator("#form-site")
+
+
+def _sent_to_bot(page, method, tail=""):
+    return [json.loads(x["body"]) if x["body"] else None for x in page.sent
+            if x["method"] == method and "/api/tasks/sitebots/" in x["url"]
+            and x["url"].endswith(SITEBOT["id"] + tail)]
+
+
+def test_advanced_reads_as_four_steps_with_more_folded(page):
+    block = _site_tab(page)
+    heads = [h.strip() for h in block.locator("h3").all_inner_texts()[:4]]
+    assert heads == ["1Your website", "2Put it on your site", "3What it does for visitors", "4Try it"]
+    assert page.locator("#form-hooks-card").is_hidden()          # folded under More
+    assert page.locator("#form-site-code").is_hidden()            # the code waits for Show code
+    page.locator("#form-site-showcode").click()
+    assert page.locator("#form-site-code").is_visible()
+    assert page.locator("#form-site-showcode").inner_text() == "Hide code"
+
+
+def test_what_it_knows_is_edited_and_saved_on_the_tab(page):
+    _site_tab(page)
+    assert page.input_value("#form-site-facts") == "We bake cakes and bread."
+    assert page.input_value("#form-site-greeting") == "Hi there!"
+    page.fill("#form-site-facts", "We bake cakes, bread and pies.")
+    page.locator("#form-site-save").click()
+    page.wait_for_selector("#form-site-know-say:has-text('Saved')")
+    assert _sent_to_bot(page, "PATCH") == [{"facts": "We bake cakes, bread and pies.",
+                                            "greeting": "Hi there!"}]
+
+
+def test_read_my_site_again_fills_the_box_but_saves_nothing(page):
+    _site_tab(page)
+    page.locator("#form-site-reread").click()
+    page.wait_for_selector("#form-site-know-say:has-text('Read 3 pages')")
+    assert page.input_value("#form-site-facts") == "Fresh facts from the site."
+    assert _sent_to_bot(page, "PATCH") == []
+
+
+def test_the_live_switch_turns_it_off_and_on(page):
+    _site_tab(page)
+    switch = page.get_by_role("switch", name="Answers visitors")
+    assert switch.is_checked()
+    switch.click()
+    page.wait_for_selector("#form-site-live-say:has-text('visitors no longer see it')")
+    assert _sent_to_bot(page, "PATCH") == [{"enabled": False}]
+
+
+def test_try_it_chats_on_the_tab_and_keeps_the_turns(page):
+    _site_tab(page)
+    page.fill("#form-site-ask", "When do you open?")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(".try-msg.bot:has-text('We open at 7am.')")
+    page.fill("#form-site-ask", "And on Sunday?")
+    page.locator("#form-site-send").click()
+    page.wait_for_function("() => document.querySelectorAll('.try-msg.bot').length === 2")
+    asked = _sent_to_bot(page, "POST", "/ask")
+    assert asked[1]["messages"] == [{"role": "user", "content": "When do you open?"},
+                                    {"role": "assistant", "content": "We open at 7am."},
+                                    {"role": "user", "content": "And on Sunday?"}]
+    page.locator("#form-site-try-clear").click()
+    assert page.locator(".try-msg").count() == 0
+
+
+def test_look_and_limits_are_saved_from_more(page):
+    _site_tab(page)
+    _more(page)
+    assert page.input_value("#form-site-domains") == "rosasbakery.com"
+    page.fill("#form-site-cap", "50")
+    page.get_by_label("Answer as this agent, in its own voice").check()
+    page.locator("#form-site-look-save").click()
+    page.wait_for_selector("#form-site-look-say:has-text('Saved.')")
+    sent = _sent_to_bot(page, "PATCH")[0]
+    assert sent["daily_cap"] == 50 and sent["as_agent"] is True
+    assert sent["domains"] == ["rosasbakery.com"] and sent["colour"] == "#0e7490"
+
+
+def test_more_stays_open_after_a_change_inside_it(page):
+    card = _hooks_tab(page)
+    card.get_by_role("button", name="+ Add webhook").click()
+    page.fill("#wh-name", "Orders")
+    page.fill("#wh-url", "https://hooks.n8n.example/orders")
+    page.locator("#wh-save").click()
+    page.wait_for_selector('#form-hooks li:has-text("Orders")')
+    assert page.locator("#form-site-more").get_attribute("open") is not None
+
+
+def test_more_shows_how_many_new_leads(page):
+    _site_tab(page)
+    _more(page)
+    assert "2 new" in page.locator("#form-site-more").inner_text()

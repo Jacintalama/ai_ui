@@ -1,0 +1,9 @@
+body { margin: 0; font: 16px/1.6 Georgia, serif; color: #2b2118; background: #fbf7f1; }
+header { padding: 20px 32px; background: #2b2118; color: #fbf7f1; display: flex; gap: 24px; align-items: center; }
+header b { font-size: 20px; margin-right: auto; }
+header a { color: #fbf7f1; }
+main { max-width: 760px; margin: 0 auto; padding: 32px; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 6px 0; border-bottom: 1px solid #e6dccd; }
+td + td { text-align: right; }
+footer { max-width: 760px; margin: 0 auto; padding: 0 32px 40px; color: #7a6a58; font-size: 14px; }

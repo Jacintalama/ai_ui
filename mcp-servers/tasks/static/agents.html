@@ -598,6 +598,60 @@
   .act-kind em { display: block; font-style: normal; font-size: 12px; color: var(--muted); margin-top: 2px; }
   @media (max-width: 720px) { .act-kinds { grid-template-columns: 1fr; } }
   .site-card .dev-line { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  /* Advanced as steps (2026-12-18). */
+  .site-card h3 .step { display: inline-grid; place-items: center; width: 20px; height: 20px;
+    margin-right: 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border-2);
+    font-size: 12px; font-weight: 700; color: var(--muted); vertical-align: 1px; }
+  .site-top h3 { margin: 0; }
+  /* #agent-form: ".modal label" would make it a block under the heading. */
+  #agent-form .site-switch { margin: 0 0 0 auto; display: inline-flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
+  #agent-form .site-block input[type="number"].site-in, #agent-form .site-block textarea.site-in {
+    background: var(--surface-2); border: 1px solid var(--border-2); font-size: 13px; padding: 10px 12px; }
+  .site-switch input { width: 34px; height: 18px; margin: 0; appearance: none; cursor: pointer;
+    border-radius: 999px; background: var(--border-2); position: relative;
+    transition: background-color 0.15s ease; }
+  .site-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px;
+    height: 14px; border-radius: 50%; background: var(--text); transition: transform 0.15s ease; }
+  .site-switch input:checked { background: var(--accent); }
+  .site-switch input:checked::after { transform: translateX(16px); }
+  .site-card .site-url { margin: 6px 0 2px; }
+  .site-label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 5px; }
+  .site-label .opt { color: var(--muted); font-weight: 400; }
+  .site-card .hint + .site-in, .site-label + .hint { margin-bottom: 6px; }
+  .site-block textarea.site-in, .site-block input.site-in { width: 100%; box-sizing: border-box; }
+  .site-block textarea.site-in { font-size: 13px; line-height: 1.5; resize: vertical; }
+  .site-block .site-row .site-in { width: auto; }
+  .look-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .look-grid input[type="color"] { height: 38px; padding: 3px; }
+  .site-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; cursor: pointer; }
+  .try-log { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; margin-top: 10px; }
+  .try-msg { max-width: 85%; padding: 8px 11px; border-radius: 10px; font-size: 13px;
+    white-space: pre-line; overflow-wrap: anywhere; }
+  .try-msg.me { justify-self: end; background: var(--accent); color: #fff; }
+  .try-msg.bot { justify-self: start; background: var(--bg); border: 1px solid var(--border); }
+  .try-note { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .site-more { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+  .site-more > summary { cursor: pointer; padding: 12px 16px; font-size: 14px; font-weight: 600; }
+  .site-more[open] > summary { border-bottom: 1px solid var(--border); }
+  .site-more-body { display: grid; gap: 12px; padding: 12px; }
+  .site-more-body .site-card { background: var(--surface); }
+  .row-menu { position: relative; }
+  .row-menu > summary { list-style: none; cursor: pointer; padding: 2px 8px; border-radius: 6px;
+    color: var(--muted); font-size: 16px; line-height: 1; }
+  .row-menu > summary::-webkit-details-marker { display: none; }
+  .row-menu > summary:hover { color: var(--text); background: var(--surface-2); }
+  .row-menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 130px;
+    display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--border-2);
+    border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+  .row-menu-pop button { font: inherit; font-size: 13px; text-align: left; padding: 7px 10px;
+    background: none; border: 0; border-radius: 6px; color: var(--text); cursor: pointer; }
+  .row-menu-pop button:hover { background: var(--surface-2); }
+  .row-menu-pop button[data-act-row="delete"] { color: var(--danger, #f87171); }
+  @media (max-width: 720px) { .look-grid { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) {
+    .site-switch input, .site-switch input::after { transition: none; }
+  }
   .skill-toggle { width: 100%; display: flex; align-items: center; gap: 10px;
                   background: var(--surface-2); border: 1px solid var(--border);
                   border-radius: var(--radius); padding: 11px 13px;
@@ -2259,7 +2313,7 @@
     function actsCard(b) {
       var acts = siteActs[b.id] || [];
       return '<div class="site-card" id="form-acts-card"><div class="site-cardhead">'
-        + "<h3>What it does for visitors</h3>"
+        + '<h3><span class="step">3</span>What it does for visitors</h3>'
         + '<button class="btn" type="button" id="act-add">+ Add action</button></div>'
         + '<div class="hint">Each action is something the chatbot does when a visitor asks for it.</div>'
         + '<ul class="site-acts" id="form-acts"' + (acts.length ? ">" : " hidden>")
@@ -2268,9 +2322,10 @@
               + '<span class="act-name">' + esc(a.name) + '</span> <span class="site-kind">('
               + actLine(a) + ")</span></span>"
               + '<button class="link-btn" type="button" data-act-row="edit">Edit</button>'
-              + '<button class="link-btn" type="button" data-act-row="toggle">'
-              + (a.enabled ? "Switch off" : "Switch on") + "</button>"
-              + '<button class="link-btn" type="button" data-act-row="delete">Delete</button></li>';
+              + '<details class="row-menu"><summary aria-label="More for ' + esc(a.name) + '">&#8943;</summary>'
+              + '<div class="row-menu-pop">'
+              + '<button type="button" data-act-row="toggle">' + (a.enabled ? "Switch off" : "Switch on") + "</button>"
+              + '<button type="button" data-act-row="delete">Delete</button></div></details></li>';
           }).join("") + "</ul>"
         + (acts.length ? "" : '<div class="hint">None yet. Add one: show your prices, take a '
             + "visitor's details, or send what they fill in to your own tools.</div>")
@@ -2299,7 +2354,7 @@
         + '<textarea class="site-in" id="act-rows" rows="4" placeholder="Cakes from $30&#10;Bread from $4"></textarea></div>'
         + '<div class="act-pane" data-for="webhook" hidden><label for="act-hook">Send it to</label>'
         + (hooks.length ? '<select class="site-in" id="act-hook">' + hookOptions(b) + "</select>"
-            : '<div class="hint">Add a webhook below first, then pick it here.</div>')
+            : '<div class="hint">Add a webhook first (under More, Webhooks), then pick it here.</div>')
         + "</div>"
         + '<div class="act-pane" data-for="tool" hidden><label for="act-tool">What should it add?</label>'
         + '<select class="site-in" id="act-tool"></select>'
@@ -2422,7 +2477,7 @@
           }
           if (kind === "webhook") {
             var hook = document.getElementById("act-hook");
-            if (!hook) { say.textContent = "Add a webhook below first, then pick it here."; return; }
+            if (!hook) { say.textContent = "Add a webhook first (under More, Webhooks), then pick it here."; return; }
             body.webhook_id = hook.value;
           } else {
             body.webhook_id = document.getElementById("act-also").value;
@@ -2599,26 +2654,208 @@
           + '<div class="hint" id="form-site-say" role="status"></div></div>';
         return;
       }
-      var acts = siteActs[b.id] || [];
+      // Owner, 2026-12-18: "the ui isnt really user friendly". One page that
+      // reads top to bottom as steps, and the rarely touched parts folded
+      // under More. The old Website settings frame is gone from here.
       body.innerHTML =
-          '<div class="site-card"><div class="site-top">'
-        + '<span class="site-name">' + esc(b.name) + "</span>"
-        + '<span class="site-pill' + (b.enabled ? ' on">Live' : '">Preview only') + "</span>"
-        + '<button class="btn" type="button" id="form-site-settings">Website settings</button></div>'
-        + '<div class="site-url">' + esc(b.site_url) + "</div>"
-        + (b.enabled ? "" : '<div class="hint">Switch it on in Website settings to answer visitors.</div>')
-        + "</div>"
-        + '<div class="site-card"><h3>Embed code</h3>'
-        + '<div class="hint">Paste this into your website, just before &lt;/body&gt;. '
+          '<div class="site-card" id="form-site-you"><div class="site-top">'
+        + '<h3><span class="step">1</span>Your website</h3>'
+        + '<label class="site-switch"><input type="checkbox" role="switch" id="form-site-live"'
+        + (b.enabled ? " checked" : "") + "> Answers visitors</label></div>"
+        + '<div class="site-url"><b>' + esc(b.name) + "</b> &middot; " + esc(b.site_url) + "</div>"
+        + '<div class="hint" id="form-site-live-say" role="status">' + (b.enabled
+            ? "It is live on your site."
+            : "Off: only you can try it below. Switch it on when it answers well.") + "</div>"
+        + '<label class="site-label" for="form-site-facts">What it knows</label>'
+        + '<div class="hint">It answers only from this. Change anything that is wrong or missing.</div>'
+        + '<textarea class="site-in" id="form-site-facts" rows="7"></textarea>'
+        + '<label class="site-label" for="form-site-greeting">First message <span class="opt">(optional)</span></label>'
+        + '<input class="site-in" id="form-site-greeting" type="text" maxlength="200" '
+        + 'placeholder="Hi! Ask me anything about us.">'
+        + '<div class="site-row"><button class="btn primary" type="button" id="form-site-save">Save</button>'
+        + '<button class="btn" type="button" id="form-site-reread">Read my site again</button></div>'
+        + '<div class="hint" id="form-site-know-say" role="status"></div></div>'
+        + '<div class="site-card" id="form-site-put-card"><h3><span class="step">2</span>Put it on your site</h3>'
+        + '<div class="hint">Copy this code and paste it into your website, just before &lt;/body&gt;. '
         + "The chat bubble shows on every page that has it.</div>"
-        + '<textarea class="site-code" id="form-site-code" rows="2" readonly '
-        + 'aria-label="Embed code for your website"></textarea>'
-        + '<div class="site-row"><button class="btn primary" type="button" id="form-site-copy">Copy embed code</button></div></div>'
+        + '<div class="site-row"><button class="btn primary" type="button" id="form-site-copy">Copy code</button>'
+        + '<button class="link-btn" type="button" id="form-site-showcode" aria-expanded="false" '
+        + 'aria-controls="form-site-code">Show code</button></div>'
+        + '<textarea class="site-code" id="form-site-code" rows="2" readonly hidden '
+        + 'aria-label="Code for your website"></textarea></div>'
         + actsCard(b)
-        + hooksCard(b);
+        + tryCard(b)
+        + '<details class="site-more" id="form-site-more"' + (siteMoreOpen ? " open" : "") + ">"
+        + "<summary>More: chats and leads, webhooks, look and limits</summary>"
+        + '<div class="site-more-body">'
+        + '<div class="site-card"><div class="site-cardhead"><h3>Chats and leads</h3>'
+        + '<button class="btn" type="button" id="form-site-chats">Open</button></div>'
+        + '<div class="hint">What visitors asked, and the details they left you'
+        + (b.new_leads ? ": <b>" + esc(String(b.new_leads)) + " new</b>." : ".") + "</div></div>"
+        + hooksCard(b)
+        + lookCard(b)
+        + "</div></details>";
       document.getElementById("form-site-code").value = siteEmbed(b);
       document.getElementById("form-site-hookurl").value = siteHook(b);
+      document.getElementById("form-site-facts").value = b.facts || "";
+      document.getElementById("form-site-greeting").value = b.greeting || "";
+      fillLook(b);
+      paintTry(b);
     }
+    var siteMoreOpen = false, siteTry = {};
+    function lookCard(b) {
+      var check = function (id, on, text) {
+        return '<label class="site-check"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "")
+          + "> " + text + "</label>";
+      };
+      return '<div class="site-card" id="form-site-look"><h3>Look and limits</h3>'
+        + '<div class="look-grid">'
+        + '<div><label class="site-label" for="form-site-name">Name in the chat</label>'
+        + '<input class="site-in" id="form-site-name" type="text" maxlength="80"></div>'
+        + '<div><label class="site-label" for="form-site-colour">Colour</label>'
+        + '<input class="site-in" id="form-site-colour" type="color"></div>'
+        + '<div><label class="site-label" for="form-site-domains">Sites it may appear on</label>'
+        + '<input class="site-in" id="form-site-domains" type="text" maxlength="500" '
+        + 'placeholder="yoursite.com, www.yoursite.com"></div>'
+        + '<div><label class="site-label" for="form-site-cap">Answers per day</label>'
+        + '<input class="site-in" id="form-site-cap" type="number" min="1" max="1000"></div></div>'
+        + check("form-site-asagent", b.as_agent, "Answer as this agent, in its own voice")
+        + check("form-site-leads", b.collect_leads, "Let visitors leave their details")
+        + check("form-site-keep", b.keep_chats, "Keep chats for 30 days so I can read them")
+        + '<div class="site-row"><button class="btn primary" type="button" id="form-site-look-save">Save</button></div>'
+        + '<div class="hint" id="form-site-look-say" role="status"></div></div>';
+    }
+    function fillLook(b) {
+      document.getElementById("form-site-name").value = b.name || "";
+      document.getElementById("form-site-colour").value = b.colour || "#0e7490";
+      document.getElementById("form-site-domains").value = (b.domains || []).join(", ");
+      document.getElementById("form-site-cap").value = b.daily_cap || 200;
+    }
+    function tryCard(b) {
+      return '<div class="site-card" id="form-site-try"><div class="site-cardhead">'
+        + '<h3><span class="step">4</span>Try it</h3>'
+        + '<button class="link-btn" type="button" id="form-site-try-clear">Start over</button></div>'
+        + '<div class="hint">Ask what a visitor would. Nothing here is kept or sent.</div>'
+        + '<div class="try-log" id="form-site-try-log" aria-live="polite"></div>'
+        + '<div class="site-row"><input class="site-in" id="form-site-ask" type="text" maxlength="500" '
+        + 'placeholder="What are your opening hours?" aria-label="Ask it something">'
+        + '<button class="btn primary" type="button" id="form-site-send">Send</button></div></div>';
+    }
+    function paintTry(b) {
+      var log = document.getElementById("form-site-try-log");
+      if (!log) return;
+      var turns = siteTry[b.id] || [];
+      log.hidden = !turns.length;
+      log.innerHTML = turns.map(function (m) {
+        return '<div class="try-msg ' + (m.role === "user" ? "me" : "bot") + '">' + esc(m.content)
+          + (m.note ? '<span class="try-note">' + esc(m.note) + "</span>" : "") + "</div>";
+      }).join("");
+      log.scrollTop = log.scrollHeight;
+    }
+    async function siteCall(b, method, path, body) {
+      var r = await fetch("/api/tasks/sitebots/" + encodeURIComponent(b.id) + (path || ""),
+        { method: method, headers: authHeaders(), body: body ? JSON.stringify(body) : undefined });
+      var d = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "That did not work. Please try again.");
+      return d;
+    }
+    function keepBot(d) {
+      siteBots = siteBots.map(function (x) { return x.id === d.id ? Object.assign({}, x, d) : x; });
+    }
+    async function siteClick(t, b) {
+      if (t.id === "form-site-showcode") {
+        var code = document.getElementById("form-site-code");
+        code.hidden = !code.hidden;
+        t.textContent = code.hidden ? "Show code" : "Hide code";
+        t.setAttribute("aria-expanded", code.hidden ? "false" : "true");
+      } else if (t.id === "form-site-chats") {
+        openSite(b, "leads");
+      } else if (t.id === "form-site-save") {
+        var say = document.getElementById("form-site-know-say");
+        t.disabled = true;
+        try {
+          keepBot(await siteCall(b, "PATCH", "", {
+            facts: document.getElementById("form-site-facts").value,
+            greeting: document.getElementById("form-site-greeting").value.trim() }));
+          say.textContent = "Saved. It answers from this now.";
+        } catch (e) { say.textContent = e.message; }
+        t.disabled = false;
+      } else if (t.id === "form-site-reread") {
+        var said = document.getElementById("form-site-know-say");
+        t.disabled = true;
+        said.textContent = "Reading your site again. This takes up to a minute.";
+        try {
+          var d = await siteCall(b, "POST", "/reread");
+          document.getElementById("form-site-facts").value = d.facts || "";
+          said.textContent = "Read " + d.pages_read + (d.pages_read === 1 ? " page" : " pages")
+            + ". Check what it found, then press Save to keep it.";
+        } catch (e) { said.textContent = e.message; }
+        t.disabled = false;
+      } else if (t.id === "form-site-look-save") {
+        var ls = document.getElementById("form-site-look-say");
+        t.disabled = true;
+        try {
+          keepBot(await siteCall(b, "PATCH", "", {
+            name: document.getElementById("form-site-name").value.trim(),
+            colour: document.getElementById("form-site-colour").value,
+            domains: document.getElementById("form-site-domains").value.split(/[\s,]+/).filter(Boolean),
+            daily_cap: Number(document.getElementById("form-site-cap").value) || 200,
+            as_agent: document.getElementById("form-site-asagent").checked,
+            collect_leads: document.getElementById("form-site-leads").checked,
+            keep_chats: document.getElementById("form-site-keep").checked }));
+          ls.textContent = "Saved.";
+        } catch (e) { ls.textContent = e.message; }
+        t.disabled = false;
+      } else if (t.id === "form-site-try-clear") {
+        siteTry[b.id] = [];
+        paintTry(b);
+      } else if (t.id === "form-site-send") {
+        var ask = document.getElementById("form-site-ask");
+        var q = ask.value.trim();
+        if (!q) { ask.focus(); return; }
+        var turns = siteTry[b.id] = (siteTry[b.id] || []).concat([{ role: "user", content: q }]);
+        ask.value = "";
+        t.disabled = true;
+        paintTry(b);
+        var note = "";
+        var answer;
+        try {
+          var got = await siteCall(b, "POST", "/ask", { messages: turns.map(function (m) {
+            return { role: m.role, content: m.content }; }) });
+          answer = got.answer || "";
+          if (got.action) note = "Here a visitor would see the form for " + got.action.name + ".";
+          else if (got.offer_contact) note = "Here a visitor would be offered the contact form.";
+        } catch (e) { answer = e.message; }
+        siteTry[b.id] = turns.concat([{ role: "assistant", content: answer, note: note }]);
+        t.disabled = false;
+        paintTry(b);
+        ask.focus();
+      }
+    }
+    document.addEventListener("toggle", function (ev) {
+      if (ev.target.id === "form-site-more") siteMoreOpen = ev.target.open;
+    }, true);
+    document.addEventListener("change", async function (ev) {
+      if (ev.target.id !== "form-site-live" || !editingId) return;
+      var b = siteOf(editingId), box = ev.target;
+      var say = document.getElementById("form-site-live-say");
+      box.disabled = true;
+      try {
+        keepBot(await siteCall(b, "PATCH", "", { enabled: box.checked }));
+        say.textContent = box.checked ? "It is live on your site." : "Off: visitors no longer see it.";
+      } catch (e) {
+        box.checked = !box.checked;
+        say.textContent = e.message;
+      }
+      box.disabled = false;
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && ev.target.id === "form-site-ask") {
+        ev.preventDefault();
+        var send = document.getElementById("form-site-send");
+        if (send && !send.disabled) send.click();
+      }
+    });
     function siteHook(b) {
       return location.origin + "/api/tasks/sitebot/hook/" + b.hook_key;
     }
@@ -2636,6 +2873,9 @@
       var b = siteOf(editingId);
       if (b && (t.dataset.hook || /^wh-/.test(t.id))) { await hookClick(t, b); return; }
       if (b && (t.dataset.actRow || /^act-/.test(t.id))) { await actClick(t, b); return; }
+      if (b && /^form-site-(showcode|chats|save|reread|look-save|try-clear|send)$/.test(t.id)) {
+        await siteClick(t, b); return;
+      }
       if (t.id === "form-site-copy" && b) {
         var code = document.getElementById("form-site-code");
         code.select();
@@ -2643,8 +2883,6 @@
       } else if (t.id === "form-site-hook" && b) {
         document.getElementById("form-site-hookurl").select();
         copyText(siteHook(b), t);
-      } else if ((t.id === "form-site-acts" || t.id === "form-site-settings") && b) {
-        openSite(b, t.id === "form-site-acts" ? "actions" : "setup");
       } else if (t.id === "form-site-put") {
         var input = document.getElementById("form-site-url");
         var say = document.getElementById("form-site-say");
