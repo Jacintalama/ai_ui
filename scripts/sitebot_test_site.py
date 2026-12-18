@@ -15,6 +15,10 @@ More, Look and limits, Sites it may appear on, and switch it on.
     python scripts/sitebot_test_site.py check --key sb_... \
         --ask "When are you open on Saturday?" --ask "I want to book a tasting"
 
+    # and send the form the chatbot offers, as a visitor
+    python scripts/sitebot_test_site.py check --key sb_... \
+        --ask "I want to book a demo" --name "Test Visitor" --email test@example.com
+
 --server picks the platform: production by default, or the local stack
 (http://localhost:8090). The site is made up (scripts/sitebot_test_site/).
 Every answer on production is a real model call and counts towards the
@@ -70,7 +74,8 @@ def start(server: str, key: str, port: int) -> http.server.ThreadingHTTPServer:
     return httpd
 
 
-def check(url: str, questions: list[str], headed: bool, wait_s: int) -> int:
+def check(url: str, questions: list[str], headed: bool, wait_s: int,
+          visitor: tuple[str, str] | None = None) -> int:
     from playwright.sync_api import TimeoutError as Late, sync_playwright
 
     failed = 0
@@ -105,10 +110,35 @@ def check(url: str, questions: list[str], headed: bool, wait_s: int) -> int:
             print(f"\nvisitor: {q}\nchatbot: {answer}")
             if offers:
                 print("offers :", ", ".join(offers))
+            if offers and visitor:
+                failed += _fill(page, offers[-1], visitor, wait_s)
         if headed:
             input("\nPress Enter to close the browser.")
         browser.close()
     return 1 if failed else 0
+
+
+def _fill(page, offer: str, visitor: tuple[str, str], wait_s: int) -> int:
+    """Press the last offer, send the form as the visitor, print the reply."""
+    from playwright.sync_api import TimeoutError as Late
+
+    before = page.locator("io-sitebot .m.bot").count()
+    page.locator("io-sitebot .offer button").last.click()
+    form = page.locator("io-sitebot form.lead")
+    form.get_by_label("Name").fill(visitor[0])
+    form.get_by_label("Email").fill(visitor[1])
+    form.locator("button.send").click()
+    try:
+        page.wait_for_function(
+            "(n) => document.querySelector('io-sitebot').shadowRoot"
+            ".querySelectorAll('.m.bot').length > n", arg=before, timeout=wait_s * 1000)
+    except Late:
+        said = form.locator(".err").inner_text().strip()
+        print(f"FAIL: the {offer!r} form did not go through" + (f": {said}" if said else ""))
+        return 1
+    print(f"sent   : {offer} as {visitor[0]} <{visitor[1]}>")
+    print("chatbot:", page.locator("io-sitebot .m.bot").last.inner_text().strip())
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -120,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ask", action="append", default=[], help="a visitor question (repeat)")
     ap.add_argument("--page", default="index.html")
     ap.add_argument("--headed", action="store_true")
+    ap.add_argument("--name", help="fill an offered form as this visitor (with --email)")
+    ap.add_argument("--email")
     ap.add_argument("--wait", type=int, default=60, help="seconds to wait for each answer")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
@@ -131,7 +163,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Test site:", url, "(Ctrl+C to stop)")
             threading.Event().wait()
             return 0
-        return check(url, a.ask or ["What are your opening hours?"], a.headed, a.wait)
+        visitor = (a.name, a.email) if a.name and a.email else None
+        return check(url, a.ask or ["What are your opening hours?"], a.headed, a.wait, visitor)
     except KeyboardInterrupt:
         return 0
     finally:

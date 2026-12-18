@@ -2741,13 +2741,21 @@
         + 'placeholder="What are your opening hours?" aria-label="Ask it something">'
         + '<button class="btn primary" type="button" id="form-site-send">Send</button></div></div>';
     }
+    // The bubble shows **bold** and "- " bullets (sitebot.js fill); the
+    // owner's test should look the same. Escaped first, so only ours is HTML.
+    function tryText(text) {
+      return esc(text).split("\n").map(function (line) {
+        return line.replace(/^- /, "\u2022 ").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+      }).join("\n");
+    }
     function paintTry(b) {
       var log = document.getElementById("form-site-try-log");
       if (!log) return;
       var turns = siteTry[b.id] || [];
       log.hidden = !turns.length;
       log.innerHTML = turns.map(function (m) {
-        return '<div class="try-msg ' + (m.role === "user" ? "me" : "bot") + '">' + esc(m.content)
+        return '<div class="try-msg ' + (m.role === "user" ? "me" : "bot") + '">'
+          + (m.role === "user" ? esc(m.content) : tryText(m.content))
           + (m.note ? '<span class="try-note">' + esc(m.note) + "</span>" : "") + "</div>";
       }).join("");
       log.scrollTop = log.scrollHeight;
