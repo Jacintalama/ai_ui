@@ -322,7 +322,12 @@ MAX_PAGES = 12
 AGENT_ID = re.compile(r"^agent-[A-Za-z0-9_-]{1,100}$")
 #: For the owner only: how many leads wait for them.
 _NEW_LEADS = ("(SELECT count(*) FROM tasks.site_chatbot_lead l WHERE l.bot_id = "
-              "site_chatbot.id AND l.status = 'new')::int AS new_leads")
+              "site_chatbot.id AND l.status = 'new')::int AS new_leads, "
+              # Its chats-and-leads sheet (site_sheet.py), only while it exists.
+              "(SELECT c.id::text FROM tasks.creation c WHERE c.id = site_chatbot.sheet_id "
+              "AND c.user_email = site_chatbot.user_email) AS sheet_id, "
+              "(SELECT c.title FROM tasks.creation c WHERE c.id = site_chatbot.sheet_id "
+              "AND c.user_email = site_chatbot.user_email) AS sheet_title")
 
 
 def is_id(v) -> bool:
@@ -618,6 +623,9 @@ async def reply(bot: dict, messages, visitor_key: str | None = None, page: str =
         except Exception:                                   # noqa: BLE001
             # The visitor still gets their answer; only the owner's copy is lost.
             logger.warning("site chatbot %s: the chat could not be kept", bot["id"], exc_info=True)
+        else:
+            import site_sheet
+            site_sheet.turn(bot, visitor_key, chat[-1]["content"], text_, page)
     return {"answer": text_, "offer_contact": leads and (unsure or contact) and "action" not in extra,
             **extra}
 

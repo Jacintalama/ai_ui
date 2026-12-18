@@ -2749,13 +2749,10 @@
         + '<textarea class="site-code" id="form-site-code" rows="2" readonly hidden '
         + 'aria-label="Code for your website"></textarea></div>'
         + actsCard(b)
+        + sheetCard(b)
         + '<details class="site-more" id="form-site-more"' + (siteMoreOpen ? " open" : "") + ">"
-        + "<summary>More: chats and leads, webhooks</summary>"
+        + "<summary>More: webhooks</summary>"
         + '<div class="site-more-body">'
-        + '<div class="site-card"><div class="site-cardhead"><h3>Chats and leads</h3>'
-        + '<button class="btn" type="button" id="form-site-chats">Open</button></div>'
-        + '<div class="hint">What visitors asked, and the details they left you'
-        + (b.new_leads ? ": <b>" + esc(String(b.new_leads)) + " new</b>." : ".") + "</div></div>"
         + hooksCard(b)
         + '<div class="hint site-look-moved">Name, colour, sites and the daily limit are on '
         + "the Preview tab, next to the chat, so you see each change.</div>"
@@ -2767,6 +2764,24 @@
       document.getElementById("pv-look").dataset.bot = "";     // drawn afresh on Preview
     }
     var siteMoreOpen = false;
+    // Owner, 2026-12-18: chats and leads go into "one Sheet", kept until
+    // they delete it (site_sheet.py): every message and every lead is a row.
+    function sheetCard(b) {
+      var agent = (document.getElementById("agent-name").value || "").trim() || b.name;
+      var open = b.sheet_id
+        ? '<a class="btn" id="form-site-sheet" target="_blank" rel="noopener" href="/tasks/static/'
+          + "creations.html?id=" + encodeURIComponent(b.sheet_id) + '">Open sheet</a>'
+        : "";
+      return '<div class="site-card" id="form-site-chatcard"><div class="site-cardhead">'
+        + "<h3>Chats and leads</h3>" + open + "</div>"
+        + '<div class="hint">' + (b.sheet_id
+          ? "Every message and every lead goes into your sheet <b>" + esc(b.sheet_title || "") + "</b> in "
+            + "Creations, and stays there until you delete it."
+          : "Every message and every lead goes into a sheet named <b>Chats with " + esc(agent)
+            + "</b> in Creations. It appears with the first chat or lead.")
+        + (b.keep_chats ? "" : " Keep chats is off on Preview, so only leads go in.")
+        + (b.new_leads ? " <b>" + esc(String(b.new_leads)) + " new</b> leads." : "") + "</div></div>";
+    }
     function lookCard(b) {
       var check = function (id, on, text) {
         return '<label class="site-check"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "")
@@ -2811,8 +2826,6 @@
         code.hidden = !code.hidden;
         t.textContent = code.hidden ? "Show code" : "Hide code";
         t.setAttribute("aria-expanded", code.hidden ? "false" : "true");
-      } else if (t.id === "form-site-chats") {
-        openSite(b, "leads");
       } else if (t.id === "form-site-save") {
         var say = document.getElementById("form-site-know-say");
         t.disabled = true;
@@ -2892,7 +2905,7 @@
       var b = siteOf(editingId);
       if (b && (t.dataset.hook || /^wh-/.test(t.id))) { await hookClick(t, b); return; }
       if (b && (t.dataset.actRow || /^act-/.test(t.id))) { await actClick(t, b); return; }
-      if (b && /^form-site-(showcode|chats|save|reread|look-save)$/.test(t.id)) {
+      if (b && /^form-site-(showcode|save|reread|look-save)$/.test(t.id)) {
         await siteClick(t, b); return;
       }
       if (t.id === "form-site-copy" && b) {

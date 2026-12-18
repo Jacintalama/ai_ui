@@ -250,6 +250,8 @@ async def take_lead(bot: dict, body: dict) -> str:
         logger.warning("site chatbot %s: the lead was not counted on its day", bid, exc_info=True)
     _notify(bot, dict(lead, id=rows[0]["id"] if rows else "",
                       page=clean_page(body.get("page"), bot.get("domains"))))
+    import site_sheet
+    site_sheet.lead(bot, key, lead, clean_page(body.get("page"), bot.get("domains")))
     return thanks(bot["name"], lead["name"])
 
 
