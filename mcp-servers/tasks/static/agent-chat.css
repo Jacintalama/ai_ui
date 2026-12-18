@@ -643,3 +643,24 @@ form.ap-composer > input[name="message"][type="text"] { flex-basis: 0; }
 .reply-feedback input, .reply-feedback textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
 .reply-feedback button { font: inherit; cursor: pointer; }
 .reply-feedback button[aria-pressed="true"] { font-weight: bold; outline: 2px solid currentColor; }
+.acitation-button {
+  color: var(--accent, #2563eb); font: inherit; font-weight: 600;
+  background: transparent; border: 0; padding: 2px 4px; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.acitation-dialog {
+  box-sizing: border-box; width: min(52rem, 94vw); max-height: 88vh; overflow: auto;
+  padding: clamp(16px, 3vw, 28px); border-radius: 12px;
+  background: var(--surface, Canvas); color: var(--text, CanvasText);
+  border: 1px solid var(--border, #888); overflow-wrap: anywhere;
+}
+.acitation-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.acitation-dialog header { display: flex; align-items: flex-start; gap: 1em; }
+.acitation-dialog h2 { flex: 1; margin: 0; font-size: 1.25rem; }
+.acitation-dialog header button {
+  cursor: pointer; font: inherit; padding: 4px 10px; border-radius: 6px;
+  background: var(--surface-2, ButtonFace); color: inherit; border: 1px solid var(--border-2, ButtonBorder);
+}
+.acitation-context { white-space: pre-wrap; line-height: 1.6; }
+.acitation-context mark { background: #ffe28a; color: #241b08; }
+.acitation-page { margin-top: 1em; }

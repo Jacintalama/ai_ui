@@ -94,3 +94,4 @@ _aiui_demo/
 
 # Hallmark redesign records and screenshots (local only)
 .hallmark/
+/mcp-servers/tasks/static/vendor/pdfjs/

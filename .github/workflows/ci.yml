@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install cryptography httpx beautifulsoup4 playwright
+      - run: pip install cryptography httpx beautifulsoup4 playwright reportlab
       - name: playwright version for the cache key
         id: pw
         run: |
@@ -74,7 +74,13 @@ jobs:
           python -m playwright install --with-deps chromium ||
             python -m playwright install chromium
       - run: bash scripts/dev_up.sh up
+      - name: Check the highlight location on a page with a repeated quote
+        run: |
+          compose_id=$(docker compose -p aiui-dev --env-file .env.dev -f docker-compose.dev.yml ps -q tasks)
+          docker cp "$compose_id:/app/static/vendor/pdfjs" mcp-servers/tasks/static/vendor/
+          python scripts/test_agent_citation_pdf.py
       - run: python scripts/dev_knowledge_e2e.py
+      - run: python scripts/dev_citation_e2e.py
 
   unit:
     name: unit (no database)

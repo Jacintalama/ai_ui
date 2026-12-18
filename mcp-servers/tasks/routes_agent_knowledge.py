@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import hashlib
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Path, Query, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
@@ -68,7 +68,7 @@ async def publish_file(email, agent_id, file, title, source_id=None, version=Non
         raise HTTPException(413, "Choose a file of 8 MB or less.")
     filename = file.filename or ""
     async with transaction() as db:
-        body = await run_in_threadpool(knowledge.read_file, filename, data)
+        body = await run_in_threadpool(knowledge.read_document, filename, data)
         if source_id is None:
             identity = [filename, hashlib.sha256(data).hexdigest()] if request_key else None
             return {"source": await knowledge.create(db, email, agent_id, title or filename,
@@ -94,6 +94,28 @@ async def replace(agent_id: str, source_id: UUID, file: UploadFile = File(...),
 async def inspect_source(agent_id: str, source_id: UUID, email: str = Depends(owner)):
     async with transaction() as db:
         return {"source": await knowledge.source(db, email, agent_id, source_id)}
+
+
+@router.get("/{source_id}/passages/{ordinal}")
+async def inspect_passage(agent_id: str, source_id: UUID, response: Response,
+                          ordinal: int = Path(..., ge=1, le=2147483647),
+                          version: int = Query(..., ge=1), email: str = Depends(owner)):
+    response.headers["Cache-Control"] = "private, no-store"
+    async with transaction() as db:
+        return await knowledge.cited_passage(db, email, agent_id, source_id, ordinal, version)
+
+
+@router.get("/{source_id}/pdf")
+async def original_pdf(agent_id: str, source_id: UUID, version: int = Query(..., ge=1),
+                       email: str = Depends(owner)):
+    async with transaction() as db:
+        data = await knowledge.cited_pdf(db, email, agent_id, source_id, version)
+        return Response(data, media_type="application/pdf", headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": 'inline; filename="source.pdf"',
+            "Content-Security-Policy": "sandbox",
+            "X-Content-Type-Options": "nosniff",
+        })
 
 
 @router.put("/{source_id}")

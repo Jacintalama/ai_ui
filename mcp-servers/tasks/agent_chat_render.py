@@ -296,7 +296,7 @@ def reply_feedback(chat_id, reply_id):
 
 
 def agent_bubble(name: str, content: str, replying_to=None,
-                 label: str = "", at=None, chat_id=None, reply_id=None) -> str:
+                 label: str = "", at=None, chat_id=None, reply_id=None, agent_id=None) -> str:
     """One agent's finished answer: its own row, its own name, its own avatar.
 
     This is the entire feature. Nothing is stacked into another agent's bubble,
@@ -326,7 +326,8 @@ def agent_bubble(name: str, content: str, replying_to=None,
     # data-agent is what the thread groups by: two answers in a row from
     # the same agent share one avatar and one name, the way a messenger
     # draws a run of messages from one person (agent-chat.js groupBubbles).
-    return (f'<div class="am agent" data-agent="{esc(name)}"{_when(at)}>'
+    identity = f' data-agent-id="{esc(str(agent_id))}"' if agent_id else ""
+    return (f'<div class="am agent" data-agent="{esc(name)}"{identity}{_when(at)}>'
             f'{_avatar(name)}'
             '<div class="abody">'
             f'{_quote(replying_to)}'
@@ -669,7 +670,8 @@ def thread(messages: list[dict], private: bool = False,
                 out.append(agent_bubble(name, shown,
                                         m.get("replying_to"),
                                         label=step_label(m) or minutes_label(m),
-                                        at=at, chat_id=chat_id, reply_id=reply_ids.get(i)))
+                                        at=at, chat_id=chat_id, reply_id=reply_ids.get(i),
+                                        agent_id=m.get("agent_id")))
             awaiting = m.get("awaiting")
             if isinstance(awaiting, dict) and awaiting.get("calls"):
                 out.append(approval_bubble(name,

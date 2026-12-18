@@ -118,6 +118,90 @@ def _append_beforeend(page, html):
         ".insertAdjacentHTML('beforeend', html); }", html)
 
 
+@pytest.mark.parametrize("history", [False, True], ids=["live", "reopened"])
+def test_view_source_opens_the_cited_page_and_marks_only_the_quote(page, history):
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("""() => {
+        document.querySelector('#agent-thread').classList.add('ap-thread');
+        localStorage.setItem('token', 'fixture-token');
+    }""")
+    for script in ["vendor/marked.min.js", "vendor/purify.min.js", "agent-chat.js"]:
+        page.add_script_tag(path=str(STATIC / script))
+    source = "730c567a-bdb9-459a-89c5-d89a63b683bc"
+    quote = "Submit <receipts> within **five** days."
+    title = "Travel\n(US)"
+    answer = (f'**Expenses**\n\n“An earlier quotation.” (User attachment)\n\n'
+              f'“{quote}” ({title} · v2 · Passage 3 · {source})')
+    fragment = (render.thread([{"role": "assistant", "agent_name": "Ada",
+                                "agent_id": "ada-1", "content": answer}])
+                if history else render.agent_bubble("Ada", answer, agent_id="ada-1"))
+    _append_beforeend(page, fragment)
+    page.evaluate("() => { window.aiuiSettleChat(); window.aiuiSettleChat(); }")
+    base = f"**/api/tasks/agents/ada-1/knowledge/{source}"
+    calls = []
+
+    def passage(route):
+        calls.append(route.request.headers.get("authorization"))
+        route.fulfill(json={"title": title, "version": 2, "page": 7,
+                            "before": ["Previous line."], "after": ["Next line."],
+                            "excerpt": "Policy. " + quote + " Exceptions apply."})
+
+    page.route(base + "/passages/3?version=2", passage)
+    page.route(base + "/pdf?version=2", lambda r: r.fulfill(
+        content_type="application/pdf", body=b"%PDF-1.4\n%%EOF"))
+    page.route("**/tasks/static/agent-citation-pdf.mjs", lambda r: r.fulfill(
+        content_type="application/javascript", body="""
+        export function renderCitationPage(host, bytes, page, quote) {
+            host.textContent = 'Original page ' + page + ': ' + quote;
+        }"""))
+    assert page.locator(".atext strong").inner_text() == "Expenses"
+    button = page.get_by_role("button", name="View source", exact=True)
+    assert button.count() == 1
+    button.focus()
+    button.press("Enter")
+    dialog = page.get_by_role("dialog")
+    assert dialog.locator("mark").inner_text() == quote
+    assert dialog.get_by_role("heading").text_content() == title
+    assert "Page 7" in dialog.inner_text()
+    assert "Previous line." in dialog.inner_text() and "Next line." in dialog.inner_text()
+    dialog.get_by_text("Original page 7: " + quote, exact=True).wait_for()
+    assert calls == ["Bearer fixture-token"]
+    dialog.get_by_role("button", name="Close", exact=True).click()
+    assert not dialog.count()
+    assert button.evaluate("el => el === document.activeElement")
+
+
+def test_office_source_uses_its_thread_and_discards_closed_requests(page):
+    page.evaluate("""() => {
+        const thread = document.querySelector('#agent-thread');
+        thread.classList.add('ap-thread');
+        thread.dataset.thread = 'office-agent';
+        document.body.insertAdjacentHTML('beforeend', '<input id="ap-agent" value="other-agent">');
+    }""")
+    for script in ["vendor/marked.min.js", "vendor/purify.min.js", "agent-chat.js"]:
+        page.add_script_tag(path=str(STATIC / script))
+    source = "730c567a-bdb9-459a-89c5-d89a63b683bc"
+    answer = "\n\n".join(f'“Quote {i}” (Book · v1 · Passage {i} · {source})' for i in (1, 2))
+    _append_beforeend(page, render.agent_bubble("Ada", answer))
+    page.evaluate("() => window.aiuiSettleChat()")
+    path = f"**/api/tasks/agents/office-agent/knowledge/{source}/passages/"
+    held = []
+    page.route(path + "1?version=1", lambda route: held.append(route))
+    page.route(path + "2?version=1", lambda route: route.fulfill(status=409))
+    buttons = page.get_by_role("button", name="View source", exact=True)
+    with page.expect_request(lambda r: "/passages/1?" in r.url):
+        buttons.first.click()
+    dialog = page.get_by_role("dialog")
+    dialog.press("Escape")
+    buttons.last.click()
+    dialog.get_by_text("This source has changed since the answer was written.").wait_for()
+    assert held
+    held[0].fulfill(json={"title": "Wrong source", "version": 1, "page": None,
+                          "before": "", "excerpt": "Quote 1", "after": ""})
+    assert dialog.locator("mark").count() == 0
+    assert "Wrong source" not in dialog.inner_text()
+
+
 def test_the_first_turns_targets_resolve_to_exactly_one_element(page):
     """What the send route returns for the first message in a conversation:
     a turn immediately followed by the stream block, as siblings under

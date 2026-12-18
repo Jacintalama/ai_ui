@@ -9,6 +9,7 @@ user message picks a scene:
     scene:tool  calls the first offered tool, then answers "<Name> used a tool."
     scene:fail  HTTP 500 with an OpenAI error body
     scene:pass  answers "PASS" (the room protocol)
+    scene:citation quotes a retrieved sentence sharing the most question words
     scene:job   the team lead's triage (TEAM_TRIAGE) answers a fixed 3-step plan
                 (Mia, Ada, Dev); any other triage answers {"kind": "answer"}
                 at once, so plain local chats stay fast
@@ -150,7 +151,19 @@ async def chat_completions(request: Request):
             packet = {}
         if isinstance(packet, dict) and isinstance(packet.get("evidence"), dict):
             part = {"kind": "general", "text": packet.get("unverified_draft", "")}
-            if "scene:knowledge" in str(packet.get("request", "")).lower():
+            question = str(packet.get("request", "")).lower()
+            if "scene:citation" in question:
+                words = set(re.findall(r"\w+", question)) - {"what", "when", "who", "is", "the", "a", "which"}
+                best = 0
+                part = {"kind": "missing", "topic": "the requested information"}
+                for ref, row in packet["evidence"].items():
+                    if ref.startswith("S"):
+                        for sentence in re.split(r"(?<=[.!?])\s+", row["excerpt"].strip()):
+                            score = len(words.intersection(re.findall(r"\w+", sentence.lower())))
+                            if score > best:
+                                best = score
+                                part = {"kind": "quote", "ref": ref, "quote": sentence}
+            elif "scene:knowledge" in question:
                 sources = ((ref, row) for ref, row in packet["evidence"].items() if ref.startswith("S"))
                 rows = sorted(sources, key=lambda pair: pair[1].get("kind") != "correction")
                 part = {"kind": "missing", "topic": "the badge phrase"}
