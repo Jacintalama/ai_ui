@@ -2404,40 +2404,13 @@ def _with_site(page):
     page.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
 
 
-def test_an_agent_with_no_website_can_be_put_on_one_from_its_card(page):
-    card = page.locator('#my-agents [data-agent-id="agent-mine-a1b2"]')
-    slot = card.locator(".card-site")
-    slot.get_by_text("Website: none").wait_for()
-    slot.get_by_role("button", name="Put on my website").click()
-    slot.get_by_role("button", name="Put it on").click()               # empty: nothing sent
-    assert [x for x in page.sent if "sitebots" in x["url"]] == []
-    slot.locator(".site-in").fill("rosasbakery.com")
-    slot.get_by_role("button", name="Put it on").click()
-    card.get_by_role("button", name="Set up actions").wait_for()
-    made = [x for x in page.sent if x["url"].endswith("/api/tasks/sitebots")]
-    assert json.loads(made[0]["body"]) == {"url": "rosasbakery.com", "agent_id": "agent-mine-a1b2"}
-
-
-def test_an_agents_website_and_actions_show_as_text(page):
-    _with_site(page)
-    slot = page.locator('#my-agents [data-agent-id="agent-mine-a1b2"] .card-site')
-    slot.get_by_text("actions: Our services (shows a list)").wait_for()
-    assert "<b>Rosa</b>'s Bakery" in slot.inner_text()
-    assert slot.locator("b b").count() == 0
-    # Only the agent the website names: another of yours is not on it.
-    other = page.locator('#my-agents [data-agent-id="agent-mine-second-c5d6"] .card-site')
-    assert "Website: none" in other.inner_text()
-
-
-def test_set_up_actions_opens_the_chatbot_on_its_actions_over_the_page(page):
+def test_the_agent_card_has_no_website_part(page):
+    """Owner, 2026-12-18: the website chatbot shows in Edit agent only."""
     _with_site(page)
     card = page.locator('#my-agents [data-agent-id="agent-mine-a1b2"]')
-    card.get_by_role("button", name="Set up actions").click()
-    frame = page.locator("#site-overlay iframe")
-    assert frame.get_attribute("src") == (
-        "/tasks/static/site-chatbots.html?bot=" + SITEBOT["id"] + "&tab=actions")
-    page.locator("#site-overlay").get_by_role("button", name="Close").click()
-    assert page.locator("#site-overlay").count() == 0
+    card.wait_for()
+    assert card.locator(".card-site").count() == 0
+    assert "Website:" not in card.inner_text()
 
 
 # --- the website in the Edit agent form (2026-12-16) ---------------------------
@@ -2455,6 +2428,7 @@ def _advanced(page):
 
 # Owner, 2026-12-17: "add in here on the other side [of Edit agent] an
 # advance part, for the webhook and the integration in their own website".
+
 
 def test_edit_opens_on_the_agent_and_advanced_holds_the_website(page):
     _with_site(page)
@@ -2521,6 +2495,8 @@ def test_an_agent_with_no_website_is_put_on_one_from_advanced(page):
     _edit(page, "agent-mine-second-c5d6")
     _advanced(page)
     block = page.locator("#form-site")
+    assert page.locator("#form-site-url").is_hidden()                   # off until switched on
+    block.get_by_role("switch", name="Make it a website chatbot").check()
     block.get_by_role("button", name="Put on my website").click()        # empty: nothing sent
     assert [x for x in page.sent if "sitebots" in x["url"]] == []
     page.fill("#form-site-url", "rosasbakery.com")
@@ -2830,9 +2806,13 @@ def _preview(page):
     page.locator("#pv-stage io-sitebot form.row input.in").wait_for()
 
 
-def test_preview_is_a_tab_only_for_an_agent_on_a_website(page):
+def test_preview_is_always_a_tab_and_points_to_the_switch_without_a_website(page):
     _edit(page, "agent-mine-second-c5d6")
-    assert page.get_by_role("tab", name="Preview").is_hidden()
+    page.get_by_role("tab", name="Preview").click()
+    assert page.locator("#pv-none").is_visible() and page.locator("#pv-body").is_hidden()
+    page.get_by_role("button", name="Go to Advanced").click()
+    assert page.locator("#form-advanced").is_visible()
+    assert page.get_by_role("switch", name="Make it a website chatbot").is_visible()
     page.locator("#agent-cancel").click()
     _preview(page)
     assert page.locator("#form-preview").is_visible()
@@ -2873,9 +2853,20 @@ def test_the_arrow_keys_reach_the_preview_tab(page):
     assert page.evaluate("document.activeElement.textContent") == "Edit agent"
 
 
-def test_look_and_limits_are_saved_from_more(page):
-    _site_tab(page)
-    _more(page)
+def test_the_preview_tab_is_there_while_the_website_list_loads(page):
+    """Owner, 2026-12-18: Preview "wont show sometimes"."""
+    page.sitebots.append(dict(SITEBOT))
+    page.goto(page.url.split("?")[0] + "?edit=agent-mine-a1b2&bare=1")
+    page.wait_for_selector("#agent-form", state="visible")
+    assert page.get_by_role("tab", name="Preview").is_visible()
+    page.get_by_role("tab", name="Preview").click()
+    page.locator("#pv-stage io-sitebot form.row input.in").wait_for()
+
+
+def test_look_and_limits_are_saved_from_preview(page):
+    _preview(page)
+    assert page.locator("#form-site-look").is_visible()
+    assert page.locator("#form-site-more #form-site-look").count() == 0
     assert page.input_value("#form-site-domains") == "rosasbakery.com"
     page.fill("#form-site-cap", "50")
     page.get_by_label("Answer as this agent, in its own voice").check()
@@ -2884,6 +2875,14 @@ def test_look_and_limits_are_saved_from_more(page):
     sent = _sent_to_bot(page, "PATCH")[0]
     assert sent["daily_cap"] == 50 and sent["as_agent"] is True
     assert sent["domains"] == ["rosasbakery.com"] and sent["colour"] == "#0e7490"
+
+
+def test_a_new_name_shows_in_the_preview_bubble_before_saving(page):
+    _preview(page)
+    page.fill("#form-site-name", "Rosa")
+    page.locator("#form-site-name").dispatch_event("change")
+    page.wait_for_selector("#pv-stage io-sitebot .head span:has-text('Rosa')")
+    assert _sent_to_bot(page, "PATCH") == []
 
 
 def test_more_stays_open_after_a_change_inside_it(page):

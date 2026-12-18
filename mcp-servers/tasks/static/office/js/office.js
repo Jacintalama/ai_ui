@@ -1426,78 +1426,8 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
       }).join("") + '</div>';
   }
 
-  //: The websites an agent looks after (2026-12-16, "add the webhook also in
-  //: here, what website they manage and what they scraped"). Read from the
-  //: person's website chatbots; everything shown is theirs, and the webhook
-  //: sits folded because it is a secret.
-  function siteSection(m) {
-    var mine = (S.SITEBOTS || []).filter(function (b) { return b.agent_id === m.id; });
-    var give = "/tasks/static/site-chatbots.html?agent=" + encodeURIComponent(m.id);
-    var head = '<p class="section-title" style="margin-top:18px">Website</p>';
-    if (!mine.length) {
-      // 2026-12-16 ("the user can just create agents and create a webhook
-      // into it"): put the agent on a website from its own card. The site
-      // is read, the chatbot is made for this agent, and the embed line and
-      // webhook appear right here.
-      return head + '<p class="empty">' + esc(m.name || "This agent") +
-        ' is not on a website yet.</p>' +
-        '<form class="site-make" data-agent="' + esc(m.id) + '">' +
-          '<input class="site-in" type="text" maxlength="500" placeholder="yoursite.com" ' +
-          'aria-label="Your website address for ' + esc(m.name || "this agent") + '">' +
-          '<button class="site-copy" type="submit">Put on my website</button></form>' +
-        '<p class="site-say empty" role="status"></p>' +
-        '<p class="empty"><a class="site-give" target="_blank" rel="noopener" href="' +
-        esc(give) + '">Or set it up on Website chatbots</a></p>';
-    }
-    return head + mine.map(function (b) {
-      var base = window.location.origin;
-      var embed = '<script src="' + base + '/tasks/static/sitebot.js" data-key="' +
-        b.public_key + '" async></script>';
-      var hook = base + "/api/tasks/sitebot/hook/" + b.hook_key;
-      var pages = b.pages || [];
-      return '<div class="site-card">' +
-        '<div class="site-top"><a class="site-url" target="_blank" rel="noopener" href="' +
-          esc(b.site_url) + '">' + esc(b.name) + '</a>' +
-          '<span class="site-state' + (b.enabled ? ' on' : '') + '">' +
-          (b.enabled ? "On the site" : "Preview only") + '</span></div>' +
-        '<p class="empty" style="margin:4px 0 0">' + esc(b.site_url) + ' &middot; answered today ' +
-          esc(String(b.answers_today || 0)) + ' of ' + esc(String(b.daily_cap)) + '</p>' +
-        '<details class="site-more"><summary>Read from ' + pages.length + ' page(s)' +
-          (b.read_at ? ', ' + esc(ago(b.read_at)) : '') + '</summary><ul>' +
-          pages.map(function (u) { return '<li>' + esc(u) + '</li>'; }).join("") +
-          '</ul></details>' +
-        '<details class="site-more"><summary>What it knows</summary>' +
-          '<pre class="site-pre">' + esc(b.facts || "") + '</pre></details>' +
-        '<details class="site-more"><summary>Embed line and webhook</summary>' +
-          '<p class="empty">Before &lt;/body&gt; on the site:</p>' +
-          '<pre class="site-pre">' + esc(embed) + '</pre>' +
-          '<button class="site-copy" type="button" data-copy="' + esc(embed) + '">Copy line</button>' +
-          '<p class="empty" style="margin-top:8px">Webhook, keep it secret. POST {"message": "..."}:</p>' +
-          '<pre class="site-pre">' + esc(hook) + '</pre>' +
-          '<button class="site-copy" type="button" data-copy="' + esc(hook) + '">Copy webhook</button>' +
-        '</details>' +
-        siteActions(b) +
-        '<button class="site-manage site-open" type="button" data-bot="' + esc(b.id) + '">' +
-          'Change it</button>' +
-        '</div>';
-    }).join("");
-  }
-
-  //: What the agent can do for a visitor (site_actions.py, 2026-12-16):
-  //: the owner's actions by name, and the way to set them up, which opens
-  //: the chatbot's Actions tab over the floor.
-  var ACTION_KIND = { list: "shows a list", lead: "takes a lead", webhook: "sends to your webhook" };
-  function siteActions(b) {
-    var acts = (S.SITE_ACTIONS || {})[b.id] || [];
-    var rows = acts.length ? '<ul class="site-acts">' + acts.map(function (a) {
-      return '<li>' + esc(a.name) + ' <span class="empty">' + esc(ACTION_KIND[a.kind] || a.kind) +
-        (a.enabled ? '' : ', off') + '</span></li>';
-    }).join("") + '</ul>' : '<p class="empty" style="margin:4px 0 0">No actions yet: add a list of ' +
-      'your services, a lead form, or a send to your own webhook.</p>';
-    return '<p class="section-title" style="margin-top:12px">Actions on the site</p>' + rows +
-      '<button class="site-copy site-open" type="button" data-bot="' + esc(b.id) +
-      '" data-tab="actions">Set up actions</button> ';
-  }
+  //: An agent's website chatbot is set up in Edit agent only (owner,
+  //: 2026-12-18: "not in the agent office it will show in edit agent only").
 
   //: Whether the agent card is folded to its header row. Per browser, and
   //: guarded like every other localStorage read here.
@@ -1586,7 +1516,6 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
         }).join("") +
       '</div>' +
       canDo(m) +
-      siteSection(m) +
       '<p class="section-title" style="margin-top:18px">Recent activity</p>' + recent +
       '<p class="section-title" style="margin-top:18px">Tools it can reach</p>' +
       '<div class="tags">' +
@@ -2058,17 +1987,6 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     if (ev.data && ev.data.aiuiFrameVisible === true) catchUp();
   });
 
-  //: Never fails the floor: no chatbots, or a failed read, is an empty list.
-  async function loadSitebots() {
-    try { S.SITEBOTS = (await getJson("/api/tasks/sitebots")).bots || []; }
-    catch (e) { S.SITEBOTS = []; }
-    var got = {};
-    await Promise.all(S.SITEBOTS.filter(function (b) { return b.agent_id; }).map(async function (b) {
-      try { got[b.id] = (await getJson("/api/tasks/sitebots/" + encodeURIComponent(b.id) + "/actions")).actions || []; }
-      catch (e) { got[b.id] = []; }
-    }));
-    S.SITE_ACTIONS = got;
-  }
   async function loadStats() {
     try { S.STATS = (await getJson("/api/tasks/agents/stats")).stats || {}; }
     catch (e) { console.warn("[office] stats unavailable", e); }
@@ -2669,53 +2587,6 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     wrap.appendChild(wait); wrap.appendChild(frame);
     document.body.appendChild(wrap);
   }
-  //: The agent's website chatbot, framed over the floor on the tab asked
-  //: for. Close reads the chatbots back so the card shows what was set.
-  function openSite(bid, tab) {
-    if (!/^[0-9a-f-]{36}$/i.test(bid) || document.getElementById("site-editor")) return;
-    var wrap = document.createElement("div");
-    wrap.id = "site-editor"; wrap.className = "agent-editor site-editor";
-    var shut = document.createElement("button");
-    shut.type = "button"; shut.className = "site-editor-shut"; shut.textContent = "Close";
-    var frame = document.createElement("iframe");
-    frame.title = "Website chatbot";
-    frame.src = "/tasks/static/site-chatbots.html?bot=" + encodeURIComponent(bid) +
-      (tab ? "&tab=" + encodeURIComponent(tab) : "");
-    wrap.appendChild(frame); wrap.appendChild(shut);
-    document.body.appendChild(wrap);
-    shut.focus();
-    shut.addEventListener("click", async function () {
-      wrap.remove();
-      await loadSitebots();
-      draw();
-    });
-  }
-  async function putOnSite(form) {
-    var url = (form.querySelector(".site-in").value || "").trim();
-    var say = form.parentNode.querySelector(".site-say");
-    if (!url) { form.querySelector(".site-in").focus(); return; }
-    var btn = form.querySelector("button");
-    btn.disabled = true;
-    say.textContent = "Reading your site and writing what it knows. This takes up to a minute.";
-    try {
-      var r = await fetch("/api/tasks/sitebots", { method: "POST", headers: authHeaders(),
-        credentials: "include", body: JSON.stringify({ url: url, agent_id: form.getAttribute("data-agent") }) });
-      var d = await r.json().catch(function () { return {}; });
-      if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "That did not work. Please try again.");
-      await loadSitebots();
-      draw();
-    } catch (e) {
-      btn.disabled = false;
-      say.textContent = e.message;
-    }
-  }
-  document.getElementById("side").addEventListener("submit", function (ev) {
-    var f = ev.target.closest && ev.target.closest(".site-make");
-    if (!f) return;
-    ev.preventDefault();
-    putOnSite(f);
-  });
-
   window.addEventListener("message", async function (ev) {
     if (ev.origin !== window.location.origin) return;
     var wrap = document.getElementById("agent-editor");
@@ -2737,15 +2608,6 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
 
   document.getElementById("side").addEventListener("click", function (ev) {
     if (ev.target.closest("#side-shut")) { S.SELECTED = null; draw(); return; }
-    var so = ev.target.closest(".site-open");
-    if (so) { openSite(so.getAttribute("data-bot"), so.getAttribute("data-tab") || ""); return; }
-    var cp = ev.target.closest(".site-copy");
-    if (cp && cp.type !== "submit") {
-      var done = function () { cp.textContent = "Copied"; };
-      try { navigator.clipboard.writeText(cp.getAttribute("data-copy") || "").then(done, function () {}); }
-      catch (e) { /* no clipboard: the text is right there to select */ }
-      return;
-    }
     if (ev.target.closest("#side-fold")) { setSideFolded(!sideFolded()); drawSide(); drawZoom(true); return; }
     var sw = ev.target.closest(".swatch");
     if (!sw || !S.SELECTED) return;
@@ -2854,7 +2716,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
     _reloading = true;
     try {
       await loadAgents();
-      await Promise.all([loadActivity(), loadSitebots()]);
+      await loadActivity();
       draw();
     } catch (e) {
       console.warn("[office] could not refresh on return", e);
@@ -2886,7 +2748,7 @@ import { PALETTES, ownPalette, paletteOf, colourOf, pickColour, robot, face }
       console.warn("[office] could not list agents", e);
       return;
     }
-    await Promise.all([loadActivity(), loadStats(), loadSkills(), loadTodo(), loadSitebots()]);
+    await Promise.all([loadActivity(), loadStats(), loadSkills(), loadTodo()]);
     // A remembered window for an agent that is gone is dropped now the
     // roster is known.
     pruneDock();
