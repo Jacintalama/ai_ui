@@ -166,9 +166,139 @@
   function renderMarkdown(el) {
     if (!el || el.classList.contains("done")) return;
     if (typeof marked === "undefined" || typeof DOMPurify === "undefined") return;
-    el.innerHTML = DOMPurify.sanitize(marked.parse(el.textContent));
+    var row = el.closest(".am.agent"), box = el.closest(".ap-thread");
+    var field = document.getElementById("ap-agent");
+    var agent = row && row.dataset.replyAgentId || (box && box.hasAttribute("data-thread")
+      ? box.dataset.thread : field && field.value);
+    renderCitedMarkdown(el, el.textContent, agent);
     connectButtons(el);
     el.classList.add("done");
+  }
+
+  // Saved and streamed answers both use AgentEvidence's quoted passage label.
+  // Protect the literal quote (including any Markdown in the source) while
+  // parsing the surrounding answer as one Markdown document.
+  function renderCitedMarkdown(el, raw, agent) {
+    var citations = [], prefix = "AIUICitation";
+    var passage = /^“((?:(?!\n\n“)[\s\S]){1,2400}?)” \(((?:(?!\n\n“)[\s\S]){1,400}?) · v([1-9]\d*) · Passage ([1-9]\d*) · ([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})\)(?=\s*$)/gim;
+    while (raw.includes(prefix)) prefix += prefix;
+    var markdown = agent ? raw.replace(passage, function (label, quote, title, version, ordinal, source) {
+      citations.push({label: label, quote: quote, title: title, version: version, ordinal: ordinal, source: source});
+      return prefix + citations.length + "End";
+    }) : raw;
+    el.innerHTML = DOMPurify.sanitize(marked.parse(markdown));
+    if (!citations.length) return;
+    var marker = new RegExp(prefix + "(\\d+)End", "g");
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [], node;
+    while ((node = walker.nextNode())) if (node.data.includes(prefix)) nodes.push(node);
+    nodes.forEach(function (text) {
+      var fragment = document.createDocumentFragment(), end = 0;
+      for (var match of text.data.matchAll(marker)) {
+        var citation = citations[Number(match[1]) - 1];
+        fragment.append(text.data.slice(end, match.index), citation.label);
+        if (!text.parentElement.closest("a, pre, code, button")) {
+          fragment.append(" ", sourceButton(agent, citation));
+        }
+        end = match.index + match[0].length;
+      }
+      fragment.append(text.data.slice(end));
+      text.replaceWith(fragment);
+    });
+  }
+
+  function sourceButton(agent, citation) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "acitation-button";
+    button.textContent = "View source";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.addEventListener("click", function () { openSource(button, agent, citation); });
+    return button;
+  }
+
+  var sourceDialog = null;
+  async function openSource(button, agent, citation) {
+    if (sourceDialog) sourceDialog.close();
+    var dialog = document.createElement("dialog");
+    dialog.className = "acitation-dialog";
+    dialog.setAttribute("aria-label", "Citation source");
+    var title = document.createElement("h2"), close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.addEventListener("click", function () { dialog.close(); });
+    title.textContent = citation.title;
+    var header = document.createElement("header"), status = document.createElement("p");
+    header.append(title, close);
+    status.setAttribute("role", "status");
+    status.textContent = "Loading passage…";
+    dialog.append(header, status);
+    // Removing a turn on navigation also removes its private source preview.
+    button.closest(".abody").append(dialog);
+    var controller = new AbortController();
+    function cleanup() {
+      controller.abort();
+      observer.disconnect();
+      dialog.remove();
+      if (sourceDialog === dialog) sourceDialog = null;
+    }
+    var observer = new MutationObserver(function () { if (!dialog.isConnected) cleanup(); });
+    observer.observe(document.body, {childList: true, subtree: true});
+    dialog.addEventListener("close", cleanup, {once: true});
+    sourceDialog = dialog;
+    dialog.showModal();
+    var base = "/api/tasks/agents/" + encodeURIComponent(agent) + "/knowledge/" + citation.source;
+    var version = "?version=" + citation.version;
+    var options = {headers: authHeaders(), cache: "no-store", signal: controller.signal};
+    function active() { return sourceDialog === dialog && dialog.isConnected && dialog.open; }
+    try {
+      var response = await fetch(base + "/passages/" + citation.ordinal + version, options);
+      if (!active()) return;
+      if (!response.ok) {
+        status.textContent = response.status === 409 ? "This source has changed since the answer was written."
+          : "This source is unavailable.";
+        return;
+      }
+      var result = await response.json();
+      if (!active()) return;
+      // HTML parsing normalizes the saved answer's CRLF, even in a literal quotation.
+      var excerpt = result.excerpt.replace(/\r\n?/g, "\n");
+      var start = excerpt.indexOf(citation.quote);
+      if (start < 0) {
+        status.textContent = "The quoted text could not be located in this passage.";
+        return;
+      }
+      title.textContent = result.title;
+      var hasPage = Number.isInteger(result.page) && result.page > 0;
+      status.textContent = (hasPage ? "Page " + result.page + " · " : "") +
+        "Passage " + citation.ordinal + " · Version " + result.version;
+      var context = document.createElement("section"), mark = document.createElement("mark");
+      context.className = "acitation-context";
+      mark.textContent = citation.quote;
+      function lines(value) { return Array.isArray(value) ? value.join("\n") : value || ""; }
+      var before = lines(result.before), after = lines(result.after);
+      var leading = (before ? before.trimEnd() + "\n" : "") + excerpt.slice(0, start);
+      var trailing = excerpt.slice(start + citation.quote.length) + (after ? "\n" + after.trimStart() : "");
+      context.append(leading.slice(-360).split("\n").slice(-3).join("\n"), mark,
+        trailing.slice(0, 360).split("\n").slice(0, 3).join("\n"));
+      dialog.append(context);
+      if (hasPage) {
+        var host = document.createElement("div");
+        host.className = "acitation-page";
+        dialog.append(host);
+        try {
+          var pdf = await fetch(base + "/pdf" + version, options);
+          if (!pdf.ok) throw new Error();
+          var bytes = await pdf.arrayBuffer();
+          if (!active()) return;
+          var viewer = await import("/tasks/static/agent-citation-pdf.mjs");
+          if (active()) await viewer.renderCitationPage(host, bytes, result.page, citation.quote, result);
+        } catch (error) {
+          if (active()) host.textContent = "The original PDF page could not be displayed.";
+        }
+      }
+    } catch (error) {
+      if (active()) status.textContent = "This source is unavailable.";
+    }
   }
 
   // A Connect link in a reply (2026-11-04). The service writes

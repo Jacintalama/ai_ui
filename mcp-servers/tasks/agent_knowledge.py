@@ -3,6 +3,7 @@ import io
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from sqlalchemy import text
 from db import session
@@ -36,7 +37,14 @@ def clean(value, limit, label):
     return value
 
 
-def read_file(filename, data):
+@dataclass
+class Document:
+    text: str
+    pages: list[str] | None = None
+    pdf: bytes | None = None
+
+
+def read_document(filename, data):
     if len(data) > MAX_BYTES:
         raise ValueError("Choose a file of 8 MB or less.")
     ext = Path(filename).suffix.lower()
@@ -54,16 +62,20 @@ def read_file(filename, data):
                 if length > MAX_CHARS:
                     raise ValueError("Too much text")
                 parts.append(part)
-            body = "\n".join(parts)
         except Exception as exc:
             raise ValueError("Choose a readable PDF with at most 200 pages and 120,000 characters.") from exc
+        return Document(clean("\n".join(parts), MAX_CHARS, "Extracted text"), parts, data)
     elif ext in {".docx", ".md", ".markdown", ".txt"}:
         body = extract_text(data, "docx" if ext == ".docx" else "text", max_chars=MAX_CHARS+1)
         if body.endswith("\n[... truncated]"):
             raise ValueError("The extracted text exceeds 120,000 characters.")
     else:
         raise ValueError("Choose a PDF, Word (.docx), Markdown or plain text file.")
-    return clean(body, MAX_CHARS, "Extracted text")
+    return Document(clean(body, MAX_CHARS, "Extracted text"))
+
+
+def read_file(filename, data):
+    return read_document(filename, data).text
 
 
 def passages(body):
@@ -75,6 +87,27 @@ def passages(body):
         body = body[end:].lstrip()
     if body:
         yield body
+
+
+def passage_rows(body, pages=None):
+    if pages is None:
+        for excerpt in passages(body):
+            yield dict(excerpt=excerpt, page=None, start=None, page_start=None, page_end=None)
+        return
+    # The source API exposes the stripped, newline-joined text. Translate the
+    # raw physical page boundaries into offsets within that same string.
+    raw = "\n".join(pages)
+    offset = -(len(raw) - len(raw.lstrip()))
+    for page, part in enumerate(pages, 1):
+        content = part.strip()
+        start = offset + len(part) - len(part.lstrip())
+        end = start + len(content)
+        cursor = start
+        for excerpt in passages(content):
+            cursor = body.index(excerpt, cursor, end)
+            yield dict(excerpt=excerpt, page=page, start=cursor, page_start=start, page_end=end)
+            cursor += len(excerpt)
+        offset += len(part) + 1
 
 
 async def list_sources(s, email, agent):
@@ -94,11 +127,57 @@ async def source(s, email, agent, source_id, lock=False, include_withdrawn=False
     return dict(row)
 
 
+def _check_cited_version(row, version):
+    if row is None:
+        raise MissingSource()
+    if row["version"] != version:
+        raise StaleSource()
+
+
+async def cited_passage(s, email, agent, source_id, ordinal, version):
+    # Use one database snapshot so a replacement cannot change the passage
+    # between checking the source revision and reading its context.
+    row = (await s.execute(text("""
+        SELECT s.title,s.version,s.text,p.page,p.excerpt,p.excerpt_start,p.page_start,p.page_end,
+               prev.excerpt AS previous_excerpt,following.excerpt AS next_excerpt
+        FROM tasks.agent_knowledge_source s
+        LEFT JOIN tasks.agent_knowledge_passage p ON p.source_id=s.id AND p.ordinal=:ordinal
+        LEFT JOIN tasks.agent_knowledge_passage prev ON prev.source_id=s.id AND prev.ordinal=p.ordinal-1
+        LEFT JOIN tasks.agent_knowledge_passage following ON following.source_id=s.id AND following.ordinal=p.ordinal+1
+        WHERE s.user_email=:email AND s.agent_id=:agent AND s.id=:id AND s.text <> ''
+    """), dict(email=email, agent=agent, id=source_id, ordinal=ordinal))).mappings().first()
+    _check_cited_version(row, version)
+    excerpt = row["excerpt"]
+    if excerpt is None:
+        raise MissingSource()
+    if row["page"] is not None:
+        start = row["excerpt_start"]
+        before = row["text"][row["page_start"]:start]
+        after = row["text"][start + len(excerpt):row["page_end"]]
+    else:
+        before = row["previous_excerpt"] or ""
+        after = row["next_excerpt"] or ""
+    return dict(title=row["title"], version=version, page=row["page"],
+                before=before, excerpt=excerpt, after=after)
+
+
+async def cited_pdf(s, email, agent, source_id, version):
+    row = (await s.execute(text(f"""SELECT version,pdf FROM tasks.agent_knowledge_source
+        WHERE {OWNER} AND id=:id AND {PUBLISHED}"""),
+        dict(email=email, agent=agent, id=source_id))).mappings().first()
+    _check_cited_version(row, version)
+    if row["pdf"] is None:
+        raise MissingSource()
+    return row["pdf"]
+
+
 async def publish(s, email, agent, title, body, kind, source_id=None, version=None,
                   reply_id=None, scope="", question=""):
-    body = clean(body, MAX_CHARS, "Source text")
+    document = body if isinstance(body, Document) else Document(body)
+    body = clean(document.text, MAX_CHARS, "Source text")
     params = dict(email=email, agent=agent, title=clean(title, 200, "Title"), body=body,
-                  kind=kind, id=source_id, scope=scope, question=question, reply_id=reply_id)
+                  kind=kind, id=source_id, scope=scope, question=question, reply_id=reply_id,
+                  pdf=document.pdf)
     if source_id:
         current = await source(s, email, agent, source_id, lock=True, include_withdrawn=reply_id is not None)
         if current["version"] != version:
@@ -106,27 +185,29 @@ async def publish(s, email, agent, title, body, kind, source_id=None, version=No
         if current["kind"] != kind:
             raise ValueError("Edit this source using its original source type.")
         statement = f"""UPDATE tasks.agent_knowledge_source SET title=:title,text=:body,
-            scope=:scope,question=:question,version=version+1,updated_at=now()
+            scope=:scope,question=:question,pdf=:pdf,version=version+1,updated_at=now()
             WHERE {OWNER} AND id=:id"""
     else:
         statement = """INSERT INTO tasks.agent_knowledge_source
-            (user_email,agent_id,title,text,kind,scope,question,reply_id)
-            VALUES (:email,:agent,:title,:body,:kind,:scope,:question,:reply_id)"""
+            (user_email,agent_id,title,text,kind,scope,question,reply_id,pdf)
+            VALUES (:email,:agent,:title,:body,:kind,:scope,:question,:reply_id,:pdf)"""
     row = dict((await s.execute(text(statement + f" RETURNING {META},text"), params)).mappings().one())
     if source_id:
         await s.execute(text("DELETE FROM tasks.agent_knowledge_passage WHERE source_id=:id"), params)
-    await s.execute(text("""INSERT INTO tasks.agent_knowledge_passage(source_id,ordinal,excerpt,terms)
-        VALUES (:id,:ordinal,:excerpt,
+    await s.execute(text("""INSERT INTO tasks.agent_knowledge_passage
+        (source_id,ordinal,excerpt,page,excerpt_start,page_start,page_end,terms)
+        VALUES (:id,:ordinal,:excerpt,:page,:start,:page_start,:page_end,
         setweight(to_tsvector('english',:header),'A') || to_tsvector('english',:excerpt))"""),
-        [dict(id=row["id"], ordinal=i, excerpt=p, header=" ".join([title, scope, question]))
-         for i, p in enumerate(passages(body), 1)])
+        [dict(id=row["id"], ordinal=i, **p, header=" ".join([title, scope, question]))
+         for i, p in enumerate(passage_rows(body, document.pages), 1)])
     return row
 
 
 async def create(s, email, agent, title, body, kind, request_key=None, file_identity=None):
     if not request_key:
         return await publish(s, email, agent, title, body, kind)
-    identity = json.dumps([kind, title, file_identity or body], ensure_ascii=False)
+    identity = json.dumps([kind, title, file_identity or (body.text if isinstance(body, Document) else body)],
+                          ensure_ascii=False)
     digest = hashlib.sha256(identity.encode()).hexdigest()
     params = dict(email=email, agent=agent, key=request_key, digest=digest)
     await s.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),

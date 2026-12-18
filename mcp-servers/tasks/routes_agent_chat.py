@@ -352,7 +352,7 @@ def _question_events(messages: list[dict], pending: dict, tid: str,
     if answer:
         events.append({"event": "message",
                        "data": render.into_turn(tid, render.agent_bubble(
-                           name, answer, answering, at=_now_iso()))})
+                           name, answer, answering, at=_now_iso(), agent_id=agent_id))})
     events.append({"event": "message",
                    "data": render.into_turn(tid, render.approval_bubble(
                        name, ask_id, page_pending["calls"]))})
@@ -920,7 +920,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
                                  user_email=email, chars=len(answer))
             yield {"event": "message",
                    "data": render.into_turn(tid, render.agent_bubble(
-                       name, answer, answering, at=reply["at"],
+                       name, answer, answering, at=reply["at"], agent_id=agent_id,
                        chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
             if (chosen is not None and agent is chosen and not out.get("private_sources")
                     and await _jev_reply_ok(email, asked, answer) is False):
@@ -978,7 +978,7 @@ async def _run_round(email: str, s: store.RoomSession, agents: list[dict],
                     user_email=email, chars=len(answer))
                 yield {"event": "message",
                        "data": render.into_turn(tid, render.agent_bubble(
-                           name, answer, answering, at=reply["at"],
+                           name, answer, answering, at=reply["at"], agent_id=reply["agent_id"],
                            chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
             else:
                 # It passed again even without being offered the option. Say so
@@ -1040,7 +1040,7 @@ async def _minutes_events(email: str, messages: list[dict], tid: str,
         "written": got.get("written", 0)})
     yield {"event": "message",
            "data": render.into_turn(tid, render.agent_bubble(
-               lead_name, got["text"], None, label=agent_minutes.LABEL, at=reply["at"],
+               lead_name, got["text"], None, label=agent_minutes.LABEL, at=reply["at"], agent_id=lead_id,
                chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
 
 
@@ -1408,7 +1408,7 @@ async def agent_chat_minutes(agent: str = Form(""),
     agent_events.publish("speaking_started", agent_id=lead_id,
                          user_email=user.email, chars=len(got["text"]))
     return HTMLResponse(render.agent_bubble(lead_name, got["text"], None,
-                                            label=agent_minutes.LABEL, at=reply["at"],
+                                            label=agent_minutes.LABEL, at=reply["at"], agent_id=lead_id,
                                             chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))
 
 
@@ -1737,7 +1737,7 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
         s.messages.append({"role": "assistant", "at": _now_iso(), "agent_id": agent_id,
                            "agent_name": name, "content": answer,
                            "awaiting": awaiting, "private_sources": bool(out.get("private_sources")), **job_fields})
-        html = ((render.agent_bubble(name, answer, label=label, at=_now_iso())
+        html = ((render.agent_bubble(name, answer, label=label, at=_now_iso(), agent_id=agent_id)
                  if answer else "")
                 + render.approval_bubble(name, next_ask,
                                          page_pending["calls"]))
@@ -1748,7 +1748,7 @@ async def _apply_pending_answer(email: str, s: store.RoomSession, ask_id: str,
 
     saved = await _save_logged(email, s)
     if not page_pending:
-        html = render.agent_bubble(name, answer, label=label, at=reply["at"],
+        html = render.agent_bubble(name, answer, label=label, at=reply["at"], agent_id=agent_id,
                                    chat_id=s.chat_id if saved and feedback_question else None,
                                    reply_id=reply["reply_id"])
     if job_step_id:

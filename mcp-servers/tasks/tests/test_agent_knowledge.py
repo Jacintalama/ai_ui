@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 from uuid import uuid4
 
@@ -40,6 +41,70 @@ async def library(monkeypatch, db_session_nondestructive):
 
 
 URL = "/agents/writer/knowledge"
+
+
+def _paged_pdf(*pages):
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    for page in pages:
+        writer.add_page(PdfReader(io.BytesIO(_make_pdf(page))).pages[0])
+    result = io.BytesIO()
+    writer.write(result)
+    return result.getvalue()
+
+
+def test_pdf_passages_preserve_physical_page_and_exact_offsets():
+    import agent_knowledge as knowledge
+
+    third = "repeated " * 350 + "ending"
+    document = knowledge.read_document("guide.pdf", _paged_pdf("", "Introduction", "", third))
+    rows = list(knowledge.passage_rows(document.text, document.pages))
+    assert [p["page"] for p in rows] == [2, 4, 4, 4]
+    for p in rows:
+        body = document.text
+        assert body[p["start"]:p["start"] + len(p["excerpt"])] == p["excerpt"]
+        assert body[p["page_start"]:p["page_end"]] == ("Introduction" if p["page"] == 2 else third)
+
+
+@requires_db
+async def test_passage_and_pdf_routes(library):
+    client, owner = library
+    import agent_knowledge
+
+    pdf = _paged_pdf("First page", "", "specific phrase " * 100 + "last line")
+    source = (await client.post(URL + "/upload", files={"file": ("guide.pdf", pdf)})).json()["source"]
+    url = URL + "/" + source["id"]
+    hit = next(h for h in await agent_knowledge.search(owner, "writer", "specific")
+               if h["location"] == "Passage 2")
+    response = await client.get(url + "/passages/2?version=1")
+    assert response.is_success
+    view = response.json()
+    assert (view["title"], view["version"], view["page"], view["excerpt"]) == (
+        "guide.pdf", 1, 3, hit["excerpt"])
+    assert view["before"] + view["excerpt"] + view["after"] == "specific phrase " * 100 + "last line"
+    original = url + "/pdf?version=1"
+    assert (await client.get(original)).content == pdf
+    for suffix in ("/passages/2?version=1", "/pdf?version=1"):
+        assert (await client.get(url.replace("writer", "analyst") + suffix)).status_code == 404
+        assert (await client.get(url + suffix, headers={"X-User-Email": "other@example.test"})).status_code == 403
+    assert (await client.get(url + "/passages/99?version=1")).status_code == 404
+    await client.put(url + "/upload", files={"file": ("new.txt", b"Updated")}, data={"version": "1"})
+    assert (await client.get(url + "/passages/2?version=1")).status_code == 409
+    assert (await client.get(original)).status_code == 409
+    assert (await client.get(url + "/pdf?version=2")).status_code == 404
+    await client.delete(url + "?version=2")
+    assert (await client.get(url + "/passages/2?version=1")).status_code == 404
+
+
+@requires_db
+async def test_note_view_shows_neighboring_passages(library):
+    client, _ = library
+    text = "first " * 199 + "\n" + "middle " * 170 + "\n" + "last " * 60
+    source = (await client.post(URL, json={"title": "Memo", "text": text})).json()["source"]
+    view = (await client.get(f"{URL}/{source['id']}/passages/2?version=1")).json()
+    assert view["page"] is None and view["version"] == 1
+    assert "first" in view["before"] and "middle" in view["excerpt"] and "last" in view["after"]
 
 
 @requires_db
