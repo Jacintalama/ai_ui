@@ -326,7 +326,7 @@ def agent_bubble(name: str, content: str, replying_to=None,
     # data-agent is what the thread groups by: two answers in a row from
     # the same agent share one avatar and one name, the way a messenger
     # draws a run of messages from one person (agent-chat.js groupBubbles).
-    identity = f' data-agent-id="{esc(str(agent_id))}"' if agent_id else ""
+    identity = f' data-reply-agent-id="{esc(str(agent_id))}"' if agent_id else ""
     return (f'<div class="am agent" data-agent="{esc(name)}"{identity}{_when(at)}>'
             f'{_avatar(name)}'
             '<div class="abody">'

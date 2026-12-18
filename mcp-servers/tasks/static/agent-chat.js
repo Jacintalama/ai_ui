@@ -168,7 +168,7 @@
     if (typeof marked === "undefined" || typeof DOMPurify === "undefined") return;
     var row = el.closest(".am.agent"), box = el.closest(".ap-thread");
     var field = document.getElementById("ap-agent");
-    var agent = row && row.dataset.agentId || (box && box.hasAttribute("data-thread")
+    var agent = row && row.dataset.replyAgentId || (box && box.hasAttribute("data-thread")
       ? box.dataset.thread : field && field.value);
     renderCitedMarkdown(el, el.textContent, agent);
     connectButtons(el);

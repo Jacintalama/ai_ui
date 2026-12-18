@@ -1040,7 +1040,7 @@ async def _minutes_events(email: str, messages: list[dict], tid: str,
         "written": got.get("written", 0)})
     yield {"event": "message",
            "data": render.into_turn(tid, render.agent_bubble(
-               lead_name, got["text"], None, label=agent_minutes.LABEL, at=reply["at"],
+               lead_name, got["text"], None, label=agent_minutes.LABEL, at=reply["at"], agent_id=lead_id,
                chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))}
 
 
@@ -1408,7 +1408,7 @@ async def agent_chat_minutes(agent: str = Form(""),
     agent_events.publish("speaking_started", agent_id=lead_id,
                          user_email=user.email, chars=len(got["text"]))
     return HTMLResponse(render.agent_bubble(lead_name, got["text"], None,
-                                            label=agent_minutes.LABEL, at=reply["at"],
+                                            label=agent_minutes.LABEL, at=reply["at"], agent_id=lead_id,
                                             chat_id=s.chat_id if saved else None, reply_id=reply["reply_id"]))
 
 

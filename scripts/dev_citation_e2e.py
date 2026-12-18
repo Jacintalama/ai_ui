@@ -81,6 +81,11 @@ def upload(api, url):
     return docs
 
 
+def remove_sources(api, url):
+    for source in api.get(url).raise_for_status().json()["sources"]:
+        api.delete(f"{url}/{source['id']}", params={"version": source["version"]}).raise_for_status()
+
+
 def view(page, bubble, path):
     with page.expect_response(lambda r: path + "/passages/" in r.url) as request:
         bubble.get_by_role("button", name="View source", exact=True).click()
@@ -97,7 +102,7 @@ def inspect(page, case, path, version):
     assert (data["title"], data["version"], data["page"]) == (case.title, version, case.page)
     expect(dialog).to_contain_text(case.title)
     if case.page:
-        expect(dialog).to_contain_text(re.compile(rf"\b(?:page|p\.)\s*{case.page}\b", re.I))
+        expect(dialog.get_by_role("status")).to_contain_text(re.compile(rf"\bpage\s+{case.page}\b", re.I))
         canvas = dialog.get_by_role("img", name=f"Original PDF page {case.page}", exact=True)
         expect(canvas).to_be_visible(timeout=20000)
         highlight = dialog.locator("[data-citation-highlight]").first
@@ -105,6 +110,15 @@ def inspect(page, case, path, version):
         box, rect = canvas.bounding_box(), highlight.bounding_box()
         assert box["x"] <= rect["x"] < rect["x"] + rect["width"] <= box["x"] + box["width"] + 1
         assert box["y"] <= rect["y"] < rect["y"] + rect["height"] <= box["y"] + box["height"] + 1
+        # The PDF oracle places three lines 18 points apart. Check the marked
+        # sentence itself, including its horizontal extent, in PDF coordinates.
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        left = (rect["x"] - box["x"]) / box["width"] * A4[0]
+        width = rect["width"] / box["width"] * A4[0]
+        center_from_bottom = (1 - (rect["y"] + rect["height"] / 2 - box["y"]) / box["height"]) * A4[1]
+        assert abs(center_from_bottom - 726) < 7, (case.label, center_from_bottom)
+        assert abs(left - 54) < 4 and abs(width - stringWidth(case.quote, "Helvetica", 12)) < 5, (left, width)
     expect(dialog.locator("mark")).to_have_text(case.quote)
     text = " ".join(dialog.inner_text().split())
     assert text.index(case.before) < text.index(case.quote) < text.index(case.after), text
@@ -136,6 +150,7 @@ def run():
         other = client(stack, stranger["token"])
         agent = setup_agent(stack, admin, owner, api)
         url = f"/api/tasks/agents/{agent}/knowledge"
+        stack.callback(remove_sources, api, url)
         docs = upload(api, url)
         pw = stack.enter_context(sync_playwright())
         browser = pw.chromium.launch()
