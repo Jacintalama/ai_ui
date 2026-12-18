@@ -388,3 +388,18 @@ async def test_a_lead_action_form_keeps_the_lead_and_sends_it(sending, monkeypat
     reply["status"] = 500                     # the lead is kept, so the visitor is still thanked
     said = await acts.send(dict(BOT, collect_leads=False), LEAD_HOOKED["id"], dict(FORM))
     assert "Thanks, Ana!" in said and kept and sent[0][0] == "https://hooks.rosasbakery.com/lead"
+
+
+def test_a_bare_number_at_the_end_is_read_as_the_mark():
+    """Seen live 2026-12-18: the model ended a prices answer with "[1]", so
+    the owner's list never showed and the visitor saw a stray "[1]"."""
+    text, got = acts.read_mark("You can see all our plans and prices below. [1]", [LIST, HOOK])
+    assert got is LIST and text == "You can see all our plans and prices below."
+    text, got = acts.read_mark("Send it here [2]\n", [LIST, HOOK])
+    assert got is HOOK and text == "Send it here"
+
+
+def test_a_bare_number_elsewhere_or_past_the_list_is_not_a_mark():
+    assert acts.read_mark("Step [1] then step 2.", [LIST]) == ("Step [1] then step 2.", None)
+    assert acts.read_mark("See below [3]", [LIST]) == ("See below [3]", None)
+    assert acts.read_mark("See below [1]", []) == ("See below [1]", None)

@@ -51,6 +51,9 @@ TOOL_RUNS_PER_DAY = 20
 POST_TIMEOUT_S = 10.0
 MAX_REPLY_MESSAGE = 500
 MARK = re.compile(r"\s*\[action:(\d{1,2})\]\s*", re.I)
+#: A model sometimes drops the word and ends with "[1]" (seen live
+#: 2026-12-18). Read only at the very end, and only for an action that exists.
+BARE_MARK = re.compile(r"\s*\[(\d{1,2})\]\s*$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -158,6 +161,10 @@ def read_mark(reply: str, actions: list[dict]) -> tuple[str, dict | None]:
     """(the reply without marks, the action it named or None). Only the first
     mark counts, and a number past the list names nothing."""
     found = MARK.findall(reply or "")
+    if not found:
+        bare = BARE_MARK.search(reply or "")
+        if bare and 1 <= int(bare.group(1)) <= len(actions):
+            return (reply or "")[:bare.start()].strip(), actions[int(bare.group(1)) - 1]
     text = re.sub(r"[ \t]{2,}", " ", MARK.sub(" ", reply or "")).strip()
     for n in found:
         i = int(n)
