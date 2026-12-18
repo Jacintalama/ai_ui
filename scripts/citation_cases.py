@@ -44,12 +44,12 @@ CASES = (
 )
 
 
-def facilities_pdf():
+def facilities_pdf(cases=CASES):
     from reportlab.pdfgen.canvas import Canvas
 
     output = BytesIO()
     canvas = Canvas(output)
-    for case in CASES:
+    for case in cases:
         if case.page:
             assert canvas.getPageNumber() == case.page
             for index, line in enumerate([case.before, case.quote, case.after]):

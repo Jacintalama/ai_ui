@@ -4,6 +4,7 @@ Run after bash scripts/dev_up.sh up. Admin credentials provision disposable
 accounts. Every chat, document operation, and source click runs as role=user.
 """
 from contextlib import ExitStack
+from dataclasses import replace
 import re
 from uuid import uuid4
 
@@ -70,10 +71,18 @@ def setup_agent(stack, admin, owner, api):
     return agent
 
 
-def upload(api, url):
+def upload(api, url, page, agent):
     pdf = next(case for case in CASES if case.page)
-    docs = {pdf.title: api.post(url + "/upload", data={"title": pdf.title},
-        files={"file": ("facilities.pdf", facilities_pdf(), "application/pdf")}).raise_for_status().json()["source"]}
+    page.goto(BASE + "/tasks/static/agent-knowledge.html?agent=" + agent)
+    page.get_by_role("button", name="Upload document").click()
+    page.get_by_label("Document", exact=True).set_input_files({
+        "name": "facilities.pdf", "mimeType": "application/pdf", "buffer": facilities_pdf(),
+    })
+    page.get_by_label("Title", exact=True).fill(pdf.title)
+    with page.expect_response(lambda r: r.url == BASE + url + "/upload" and r.request.method == "POST") as upload_result:
+        page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("button", name=pdf.title, exact=True)).to_be_visible()
+    docs = {pdf.title: upload_result.value.json()["source"]}
     for case in CASES:
         if case.page is None:
             docs[case.title] = api.post(url, json={"title": case.title, "text": case.body()}
@@ -137,6 +146,48 @@ def check_unavailable(page, bubble, path, expected, quote):
     dialog.get_by_role("button", name="Close", exact=True).click()
 
 
+def saved_pdf_workflow(page, agent, doc, other):
+    original = next(case for case in CASES if case.page == 1)
+    path = f"/api/tasks/agents/{agent}/knowledge/{doc['id']}"
+    page.reload(wait_until="domcontentloaded")
+    roster_row = page.locator(f'.roster-row[data-agent-id="{agent}"]')
+    expect(roster_row).to_be_visible()
+    if page.locator("#ap-agent").input_value() != agent:
+        roster_row.click()
+    saved = page.locator("#agent-thread .am.agent").filter(has_text=original.quote).last
+    response, dialog = view(page, saved, path)
+    assert response.status == 200
+    expect(dialog.get_by_role("img", name="Original PDF page 1")).to_be_visible(timeout=20000)
+    expect(dialog.locator("mark")).to_have_text(original.quote)
+    dialog.get_by_role("button", name="Close", exact=True).click()
+    assert other.get(path + "/pdf", params={"version": doc["version"]}).status_code == 403
+
+    knowledge = page.context.new_page()
+    try:
+        knowledge.goto(BASE + "/tasks/static/agent-knowledge.html?agent=" + agent)
+        source = knowledge.get_by_role("button", name=doc["title"], exact=True)
+        source.click()
+        revised = replace(original, quote="The archives close at seven.")
+        knowledge.get_by_label("Document", exact=True).set_input_files({
+            "name": "updated-facilities.pdf", "mimeType": "application/pdf",
+            "buffer": facilities_pdf([revised]),
+        })
+        knowledge.get_by_role("button", name="Save", exact=True).click()
+        expect(knowledge.get_by_role("status")).to_have_text("Source saved.")
+        check_unavailable(page, saved, path, 409, original.quote)
+        fresh, _ = inspect(page, revised, path, doc["version"] + 1)
+
+        source.click()
+        knowledge.once("dialog", lambda confirmation: confirmation.accept())
+        knowledge.get_by_role("button", name="Delete source", exact=True).click()
+        expect(source).to_have_count(0)
+        check_unavailable(page, saved, path, 404, original.quote)
+        check_unavailable(page, fresh, path, 404, revised.quote)
+        print("PASS reopened chat, private PDF, revised PDF answer and deletion of both citations", flush=True)
+    finally:
+        knowledge.close()
+
+
 def run():
     env = read_env()
     assert env.get("LOCAL_MODEL", "fake") == "fake", "Run on the disposable fake-model stack"
@@ -151,7 +202,6 @@ def run():
         agent = setup_agent(stack, admin, owner, api)
         url = f"/api/tasks/agents/{agent}/knowledge"
         stack.callback(remove_sources, api, url)
-        docs = upload(api, url)
         pw = stack.enter_context(sync_playwright())
         browser = pw.chromium.launch()
         stack.callback(browser.close)
@@ -160,6 +210,7 @@ def run():
         }]})
         context.add_cookies([{"name": "token", "value": owner["token"], "url": BASE}])
         page = context.new_page()
+        docs = upload(api, url, page, agent)
         page.goto(BASE + "/tasks/agents", wait_until="domcontentloaded")
         with page.expect_response(lambda r: "/tasks/agents/chat/thread?agent=" + agent in r.url):
             page.locator(f'.roster-row[data-agent-id="{agent}"]').click()
@@ -191,6 +242,7 @@ def run():
                 check_unavailable(page, bubble, path, 404, case.quote)
                 print("PASS non-owner, replacement and deletion", flush=True)
         assert passed == len(CASES)
+        saved_pdf_workflow(page, agent, docs[CASES[0].title], other)
 
 
 if __name__ == "__main__":
