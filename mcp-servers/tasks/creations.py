@@ -184,6 +184,26 @@ async def start(email: str, kind: str, title: str, ask: str, *, prepared_html: s
     return {"id": cid, "version": 1, "title": title, "kind": kind}
 
 
+async def keep(email: str, kind: str, title: str, html: str) -> str:
+    """A ready one the platform wrote itself, with no model call (site_sheet.py,
+    a website chatbot's chats). Only the total limit applies. Returns the id."""
+    problem = page.problem(kind, html)
+    if problem:
+        raise Refused("Could not keep it because " + problem + ".")
+    total = await _run("SELECT count(*) AS n FROM tasks.creation WHERE user_email = :e",
+                       {"e": email})
+    if total[0]["n"] >= MAX_PER_PERSON:
+        raise Refused("You have %d creations, which is the limit." % MAX_PER_PERSON)
+    cid = str(uuid.uuid4())
+    await _run("WITH made AS (INSERT INTO tasks.creation (id, user_email, title, kind) "
+               "VALUES (CAST(:i AS uuid), :e, :t, :k) RETURNING id) "
+               "INSERT INTO tasks.creation_version (creation_id, n, ask, html, status) "
+               "SELECT id, 1, '', :h, :s FROM made",
+               {"i": cid, "e": email, "t": " ".join(title.split())[:80] or "Untitled",
+                "k": kind, "h": html, "s": READY})
+    return cid
+
+
 async def change(email: str, row: dict, ask: str) -> dict:
     """The next version of one. Same answer as `start`."""
     await _check_today(email)

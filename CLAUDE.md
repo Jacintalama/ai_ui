@@ -560,6 +560,10 @@ shown on Edit, mounts the visitor's own bubble (`IOSiteBot.mount`, inline)
 on the owner's preview routes, so nothing is kept or sent on, with Look and
 limits beside it. Not on the agent card or the office card (owner: "edit
 agent only").
+Every visitor message, reply and lead is also a row of one sheet in
+Creations, "Chats with <agent>" (`site_sheet.py`, `site_chatbot.sheet_id`,
+migration 094), kept until the owner deletes it; the 30-day sweep does not
+touch it. A full sheet (1000 rows) is left and the next one starts.
 
 ### Automation: run an agent from outside (2026-10-27)
 `POST /api/tasks/agents/run` with `Authorization: Bearer iok_...` runs one of

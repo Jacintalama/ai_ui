@@ -2477,9 +2477,7 @@ def test_advanced_holds_the_embed_code_the_actions_and_the_webhook(page):
     assert "Our services (shows a list)" in block.inner_text()
     assert block.locator("b b").count() == 0          # a hostile site name stays text
     assert block.get_by_role("button", name="Website settings").count() == 0
-    _more(page)
-    page.locator("#form-site-chats").click()
-    assert page.locator("#site-overlay iframe").get_attribute("src").endswith("&tab=leads")
+    assert "Chats with" in page.locator("#form-site-chatcard").inner_text()
 
 
 def test_new_agent_has_no_tabs_and_no_website_part(page):
@@ -2895,7 +2893,26 @@ def test_more_stays_open_after_a_change_inside_it(page):
     assert page.locator("#form-site-more").get_attribute("open") is not None
 
 
-def test_more_shows_how_many_new_leads(page):
+def test_chats_and_leads_say_which_sheet_they_go_into(page):
+    """Owner, 2026-12-18: "Everything in one Sheet"."""
     _site_tab(page)
-    _more(page)
-    assert "2 new" in page.locator("#form-site-more").inner_text()
+    card = page.locator("#form-site-chatcard")
+    assert card.is_visible()                                      # not folded under More
+    assert "2 new" in card.inner_text()
+    assert "a sheet named Chats with" in card.inner_text()
+    assert card.get_by_role("link", name="Open sheet").count() == 0  # none made yet
+
+
+def test_open_sheet_opens_the_chatbots_sheet_in_creations(page):
+    page.sitebots.append(dict(SITEBOT, sheet_id="0b7c2a8e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+                              sheet_title="Chats with Ada", keep_chats=False))
+    page.reload()
+    page.wait_for_function("() => window.__aiuiAgents && window.__aiuiAgents.ready")
+    _edit(page)
+    _advanced(page)
+    card = page.locator("#form-site-chatcard")
+    link = card.get_by_role("link", name="Open sheet")
+    assert link.get_attribute("href") == (
+        "/tasks/static/creations.html?id=0b7c2a8e-1c2d-4e5f-8a9b-0c1d2e3f4a5b")
+    assert "your sheet Chats with Ada" in card.inner_text()
+    assert "only leads go in" in card.inner_text()
