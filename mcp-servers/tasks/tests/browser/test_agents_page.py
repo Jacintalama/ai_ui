@@ -153,6 +153,21 @@ def browser():
         b.close()
 
 
+# Chrome refuses these ports (net::ERR_UNSAFE_PORT). Windows hands out low
+# ports too: a run on 2026-12-18 got 1720 and the test errored at setup.
+_UNSAFE_PORTS = {1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+                 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080}
+
+
+def _server(handler):
+    for _ in range(20):
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        if srv.server_address[1] > 1023 and srv.server_address[1] not in _UNSAFE_PORTS:
+            return srv
+        srv.server_close()
+    raise RuntimeError("no port Chrome will open")
+
+
 @pytest.fixture
 def page(browser, tmp_path):
     shutil.copy(STATIC / "agents.html", tmp_path / "agents.html")
@@ -162,19 +177,23 @@ def page(browser, tmp_path):
     # /api/... calls never reach page.route and the list renders empty no
     # matter what the stub was told to answer.
     html = (tmp_path / "agents.html").read_bytes()
+    # The Preview tab mounts the visitor's real bubble (2026-12-18).
+    bubble = (STATIC / "sitebot.js").read_bytes()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def do_GET(self):                                    # noqa: N802
+            js = "/sitebot.js" in self.path
+            body = bubble if js else html
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(html)))
+            self.send_header("Content-Type", "text/javascript" if js else "text/html")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(html)
+            self.wfile.write(body)
 
         def log_message(self, *a):
             pass
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv = _server(Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     pg = browser.new_page(viewport={"width": 1500, "height": 1000})
@@ -2761,10 +2780,11 @@ def _sent_to_bot(page, method, tail=""):
             and x["url"].endswith(SITEBOT["id"] + tail)]
 
 
-def test_advanced_reads_as_four_steps_with_more_folded(page):
+def test_advanced_reads_as_three_steps_with_more_folded(page):
     block = _site_tab(page)
-    heads = [h.strip() for h in block.locator("h3").all_inner_texts()[:4]]
-    assert heads == ["1Your website", "2Put it on your site", "3What it does for visitors", "4Try it"]
+    heads = [h.strip() for h in block.locator("h3").all_inner_texts()[:3]]
+    assert heads == ["1Your website", "2Put it on your site", "3What it does for visitors"]
+    assert block.locator("#form-site-ask").count() == 0           # the chat is on Preview now
     assert page.locator("#form-hooks-card").is_hidden()          # folded under More
     assert page.locator("#form-site-code").is_hidden()            # the code waits for Show code
     page.locator("#form-site-showcode").click()
@@ -2800,20 +2820,57 @@ def test_the_live_switch_turns_it_off_and_on(page):
     assert _sent_to_bot(page, "PATCH") == [{"enabled": False}]
 
 
-def test_try_it_chats_on_the_tab_and_keeps_the_turns(page):
-    _site_tab(page)
-    page.fill("#form-site-ask", "When do you open?")
-    page.keyboard.press("Enter")
-    page.wait_for_selector(".try-msg.bot:has-text('We open at 7am.')")
-    page.fill("#form-site-ask", "And on Sunday?")
-    page.locator("#form-site-send").click()
-    page.wait_for_function("() => document.querySelectorAll('.try-msg.bot').length === 2")
+# Owner, 2026-12-18: "just add preview next to advance" - the visitor's own
+# bubble, on its own tab, instead of the old chatbot page's preview.
+
+def _preview(page):
+    _with_site(page)
+    _edit(page)
+    page.get_by_role("tab", name="Preview").click()
+    page.locator("#pv-stage io-sitebot form.row input.in").wait_for()
+
+
+def test_preview_is_a_tab_only_for_an_agent_on_a_website(page):
+    _edit(page, "agent-mine-second-c5d6")
+    assert page.get_by_role("tab", name="Preview").is_hidden()
+    page.locator("#agent-cancel").click()
+    _preview(page)
+    assert page.locator("#form-preview").is_visible()
+    assert page.locator("#form-advanced").is_hidden() and page.locator("#form-main").is_hidden()
+    assert "Hi there!" in page.locator("#pv-stage io-sitebot .log").inner_text()
+
+
+def test_preview_answers_through_the_owners_preview_route(page):
+    _preview(page)
+    page.locator("#pv-stage io-sitebot form.row input.in").fill("When do you open?")
+    page.locator("#pv-stage io-sitebot form.row button.send").click()
+    page.wait_for_selector("#pv-stage io-sitebot .m.bot:has-text('We open at 7am.')")
     asked = _sent_to_bot(page, "POST", "/ask")
-    assert asked[1]["messages"] == [{"role": "user", "content": "When do you open?"},
-                                    {"role": "assistant", "content": "We open at 7am."},
-                                    {"role": "user", "content": "And on Sunday?"}]
-    page.locator("#form-site-try-clear").click()
-    assert page.locator(".try-msg").count() == 0
+    assert asked == [{"messages": [{"role": "user", "content": "When do you open?"}]}]
+
+
+def test_preview_keeps_the_chat_between_tabs_and_start_over_clears_it(page):
+    _preview(page)
+    page.locator("#pv-stage io-sitebot form.row input.in").fill("When do you open?")
+    page.locator("#pv-stage io-sitebot form.row button.send").click()
+    page.wait_for_selector("#pv-stage io-sitebot .m.bot:has-text('We open at 7am.')")
+    page.get_by_role("tab", name="Advanced").click()
+    page.get_by_role("tab", name="Preview").click()
+    assert page.locator("#pv-stage io-sitebot .m.bot:has-text('We open at 7am.')").count() == 1
+    page.locator("#pv-restart").click()
+    assert page.locator("#pv-stage io-sitebot .m.bot:has-text('We open at 7am.')").count() == 0
+
+
+def test_the_arrow_keys_reach_the_preview_tab(page):
+    _with_site(page)
+    _edit(page)
+    page.get_by_role("tab", name="Edit agent").focus()
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement.textContent") == "Preview"
+    assert page.locator("#form-preview").is_visible()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement.textContent") == "Edit agent"
 
 
 def test_look_and_limits_are_saved_from_more(page):
@@ -2843,18 +2900,3 @@ def test_more_shows_how_many_new_leads(page):
     _site_tab(page)
     _more(page)
     assert "2 new" in page.locator("#form-site-more").inner_text()
-
-
-def test_try_it_shows_bold_and_bullets_like_the_bubble(page):
-    page.route("**/sitebots/*/ask", lambda r: r.fulfill(
-        status=200, content_type="application/json",
-        body=json.dumps({"answer": "Here you go.\n\n**Our prices**\n- Cakes <i>from</i> $30",
-                         "offer_contact": False})))
-    _site_tab(page)
-    page.fill("#form-site-ask", "Prices?")
-    page.locator("#form-site-send").click()
-    bot = page.locator(".try-msg.bot")
-    bot.wait_for()
-    assert bot.locator("b").inner_text() == "Our prices"
-    assert "\u2022 Cakes <i>from</i> $30" in bot.inner_text()      # their HTML stays text
-    assert bot.locator("i").count() == 0

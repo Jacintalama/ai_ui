@@ -535,11 +535,11 @@
   .form-tab:hover { color: var(--text); }
   .form-tab[aria-selected="true"] { background: var(--bg); color: var(--text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
-  #form-main, #form-advanced { animation: tab-in 0.16s ease-out; }
+  #form-main, #form-advanced, #form-preview { animation: tab-in 0.16s ease-out; }
   @keyframes tab-in { from { opacity: 0; transform: translateY(4px); }
                       to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
-    #form-main, #form-advanced { animation: none; }
+    #form-main, #form-advanced, #form-preview { animation: none; }
     .form-tab { transition: none; }
   }
   /* What Advanced holds: the website this agent answers on, the code to
@@ -625,12 +625,12 @@
   .look-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
   .look-grid input[type="color"] { height: 38px; padding: 3px; }
   .site-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; cursor: pointer; }
-  .try-log { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; margin-top: 10px; }
-  .try-msg { max-width: 85%; padding: 8px 11px; border-radius: 10px; font-size: 13px;
-    white-space: pre-line; overflow-wrap: anywhere; }
-  .try-msg.me { justify-self: end; background: var(--accent); color: #fff; }
-  .try-msg.bot { justify-self: start; background: var(--bg); border: 1px solid var(--border); }
-  .try-note { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  /* Preview tab (2026-12-18): the visitor's own bubble, open, on a stage. */
+  .pv-head { display: flex; align-items: center; gap: 12px; padding-top: 4px; }
+  .pv-head .hint { flex: 1; margin: 0; }
+  .pv-stage { position: relative; height: 660px; margin-top: 12px; overflow: hidden;
+    border: 1px solid var(--border); border-radius: var(--radius);
+    background: repeating-linear-gradient(45deg, #111114 0 12px, #0d0d10 12px 24px); }
   .site-more { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
   .site-more > summary { cursor: pointer; padding: 12px 16px; font-size: 14px; font-weight: 600; }
   .site-more[open] > summary { border-bottom: 1px solid var(--border); }
@@ -971,6 +971,8 @@
      result before it is inserted, because it is model output. -->
 <script src="/tasks/static/vendor/marked.min.js"></script>
 <script src="/tasks/static/vendor/purify.min.js"></script>
+<!-- The visitor's own bubble, for the Preview tab (window.IOSiteBot). -->
+<script src="/tasks/static/sitebot.js?v=4"></script>
 <link rel="stylesheet" href="/tasks/static/agent-chat.css">
 </head>
 <body>
@@ -1456,6 +1458,10 @@
                     aria-selected="true" aria-controls="form-main">Edit agent</button>
             <button type="button" role="tab" class="form-tab" id="tab-adv"
                     aria-selected="false" aria-controls="form-advanced" tabindex="-1">Advanced</button>
+            <!-- Owner, 2026-12-18: "just add preview next to advance". Only
+                 for an agent that is on a website. -->
+            <button type="button" role="tab" class="form-tab" id="tab-preview" hidden
+                    aria-selected="false" aria-controls="form-preview" tabindex="-1">Preview</button>
           </div>
         </div>
         <div class="modal-body">
@@ -1555,6 +1561,12 @@
 
         </div>
 
+        <div id="form-preview" role="tabpanel" aria-labelledby="tab-preview" hidden>
+          <div class="pv-head"><div class="hint" id="pv-say">Exactly what visitors get. Nothing
+            here is kept or sent, and answers count toward today's limit.</div>
+            <button class="btn" type="button" id="pv-restart">Start over</button></div>
+          <div class="pv-stage" id="pv-stage"></div>
+        </div>
         <div id="form-advanced" role="tabpanel" aria-labelledby="tab-adv" hidden>
           <div class="site-block" id="form-site" hidden>
             <div id="form-site-body"></div>
@@ -2232,6 +2244,9 @@
       // yet" (seen live, 2026-12-17). Draw it again now, unless an address
       // is already being typed.
       // Nor while a webhook is being added or renamed (2026-12-17).
+      if (editingId && !document.getElementById("form-tabs").hidden) {
+        document.getElementById("tab-preview").hidden = !siteOf(editingId);
+      }
       var typed = document.getElementById("form-site-url");
       var adding = document.getElementById("wh-new");
       if (editingId && !document.getElementById("form-site").hidden
@@ -2603,18 +2618,21 @@
     // Edit agent | Advanced. Advanced is the agent on the person's own
     // website: the embed code to paste, its actions, and the webhook their
     // own tools call. Edit only: there is no agent yet on New agent.
+    var FORM_TABS = { agent: "form-main", adv: "form-advanced", preview: "form-preview" };
+    function shownTabs() {
+      return Object.keys(FORM_TABS).filter(function (k) { return !document.getElementById("tab-" + k).hidden; });
+    }
     function showFormTab(which) {
-      var adv = which === "adv";
       var body = document.querySelector("#agent-form .modal-body");
       // Keep the dialog from jumping: the taller of the two stays the floor.
       body.style.minHeight = body.offsetHeight ? body.offsetHeight + "px" : "";
-      ["agent", "adv"].forEach(function (k) {
-        var tab = document.getElementById("tab-" + k), on = (k === "adv") === adv;
+      Object.keys(FORM_TABS).forEach(function (k) {
+        var tab = document.getElementById("tab-" + k), on = k === which;
         tab.setAttribute("aria-selected", on ? "true" : "false");
         tab.tabIndex = on ? 0 : -1;
+        document.getElementById(FORM_TABS[k]).hidden = !on;
       });
-      document.getElementById("form-main").hidden = adv;
-      document.getElementById("form-advanced").hidden = !adv;
+      if (which === "preview") paintPreview(false);
       body.scrollTop = 0;
     }
     function setFormTabs(editing) {
@@ -2623,19 +2641,52 @@
       document.querySelector("#agent-form .modal-body").style.minHeight = "";
       document.getElementById("form-main").hidden = false;
       document.getElementById("form-advanced").hidden = true;
+      document.getElementById("form-preview").hidden = true;
+      document.getElementById("tab-preview").hidden = !(editing && siteOf(editingId));
+      previewFor = null;
       if (editing) showFormTab("agent");
     }
     document.getElementById("form-tabs").addEventListener("click", function (ev) {
       var tab = ev.target.closest('[role="tab"]');
-      if (tab) showFormTab(tab.id === "tab-adv" ? "adv" : "agent");
+      if (tab) showFormTab(tab.id.replace("tab-", ""));
     });
     document.getElementById("form-tabs").addEventListener("keydown", function (ev) {
       if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(ev.key) === -1) return;
       ev.preventDefault();
-      var next = (ev.key === "ArrowRight" || ev.key === "End") ? "adv" : "agent";
-      showFormTab(next);
-      document.getElementById("tab-" + next).focus();
+      var tabs = shownTabs();
+      var at = tabs.indexOf((document.activeElement.id || "").replace("tab-", ""));
+      var next = ev.key === "Home" ? 0 : ev.key === "End" ? tabs.length - 1
+        : (at + (ev.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
+      showFormTab(tabs[next]);
+      document.getElementById("tab-" + tabs[next]).focus();
     });
+    // The Preview tab: the bubble a visitor gets, answering through the
+    // owner's preview routes, so nothing is kept and no form is sent on.
+    var previewFor = null, previewBubble = null;
+    function paintPreview(fresh) {
+      var b = siteOf(editingId);
+      var stage = document.getElementById("pv-stage");
+      if (!b || !window.IOSiteBot) {
+        stage.textContent = "";
+        return;
+      }
+      if (!fresh && previewFor === b.id && previewBubble) return;     // keep the chat going
+      if (previewBubble) previewBubble.host.remove();
+      stage.textContent = "";
+      ["", ":lead", ":id"].forEach(function (k) {
+        try { sessionStorage.removeItem("iositebot:preview" + k); } catch (e) { /* fine */ }
+      });
+      previewFor = b.id;
+      previewBubble = window.IOSiteBot.mount({ into: stage, inline: true, name: b.name,
+        greeting: b.greeting, colour: b.colour, startOpen: true, leads: b.collect_leads,
+        notice: b.keep_chats ? "This chat is shared with " + b.name + "." : "",
+        ask: function (messages) { return siteCall(b, "POST", "/ask", { messages: messages }); },
+        lead: function (data) { return siteCall(b, "POST", "/lead/try", data); },
+        act: function (aid, data) {
+          return siteCall(b, "POST", "/actions/" + encodeURIComponent(aid) + "/try", data);
+        } });
+    }
+    document.getElementById("pv-restart").addEventListener("click", function () { paintPreview(true); });
     function paintFormSite(agentId) {
       var block = document.getElementById("form-site");
       var body = document.getElementById("form-site-body");
@@ -2643,6 +2694,8 @@
       body.innerHTML = "";
       if (!agentId) return;
       var b = siteOf(agentId);
+      document.getElementById("tab-preview").hidden = !b;
+      previewFor = null;          // a change on Advanced shows in a fresh preview
       if (!b) {
         body.innerHTML = '<div class="site-card"><h3>Put this agent on your website</h3>'
           + '<div class="hint">Give the address and it answers your visitors there, from what '
@@ -2684,7 +2737,6 @@
         + '<textarea class="site-code" id="form-site-code" rows="2" readonly hidden '
         + 'aria-label="Code for your website"></textarea></div>'
         + actsCard(b)
-        + tryCard(b)
         + '<details class="site-more" id="form-site-more"' + (siteMoreOpen ? " open" : "") + ">"
         + "<summary>More: chats and leads, webhooks, look and limits</summary>"
         + '<div class="site-more-body">'
@@ -2700,9 +2752,8 @@
       document.getElementById("form-site-facts").value = b.facts || "";
       document.getElementById("form-site-greeting").value = b.greeting || "";
       fillLook(b);
-      paintTry(b);
     }
-    var siteMoreOpen = false, siteTry = {};
+    var siteMoreOpen = false;
     function lookCard(b) {
       var check = function (id, on, text) {
         return '<label class="site-check"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "")
@@ -2730,35 +2781,6 @@
       document.getElementById("form-site-colour").value = b.colour || "#0e7490";
       document.getElementById("form-site-domains").value = (b.domains || []).join(", ");
       document.getElementById("form-site-cap").value = b.daily_cap || 200;
-    }
-    function tryCard(b) {
-      return '<div class="site-card" id="form-site-try"><div class="site-cardhead">'
-        + '<h3><span class="step">4</span>Try it</h3>'
-        + '<button class="link-btn" type="button" id="form-site-try-clear">Start over</button></div>'
-        + '<div class="hint">Ask what a visitor would. Nothing here is kept or sent.</div>'
-        + '<div class="try-log" id="form-site-try-log" aria-live="polite"></div>'
-        + '<div class="site-row"><input class="site-in" id="form-site-ask" type="text" maxlength="500" '
-        + 'placeholder="What are your opening hours?" aria-label="Ask it something">'
-        + '<button class="btn primary" type="button" id="form-site-send">Send</button></div></div>';
-    }
-    // The bubble shows **bold** and "- " bullets (sitebot.js fill); the
-    // owner's test should look the same. Escaped first, so only ours is HTML.
-    function tryText(text) {
-      return esc(text).split("\n").map(function (line) {
-        return line.replace(/^- /, "\u2022 ").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
-      }).join("\n");
-    }
-    function paintTry(b) {
-      var log = document.getElementById("form-site-try-log");
-      if (!log) return;
-      var turns = siteTry[b.id] || [];
-      log.hidden = !turns.length;
-      log.innerHTML = turns.map(function (m) {
-        return '<div class="try-msg ' + (m.role === "user" ? "me" : "bot") + '">'
-          + (m.role === "user" ? esc(m.content) : tryText(m.content))
-          + (m.note ? '<span class="try-note">' + esc(m.note) + "</span>" : "") + "</div>";
-      }).join("");
-      log.scrollTop = log.scrollHeight;
     }
     async function siteCall(b, method, path, body) {
       var r = await fetch("/api/tasks/sitebots/" + encodeURIComponent(b.id) + (path || ""),
@@ -2814,30 +2836,6 @@
           ls.textContent = "Saved.";
         } catch (e) { ls.textContent = e.message; }
         t.disabled = false;
-      } else if (t.id === "form-site-try-clear") {
-        siteTry[b.id] = [];
-        paintTry(b);
-      } else if (t.id === "form-site-send") {
-        var ask = document.getElementById("form-site-ask");
-        var q = ask.value.trim();
-        if (!q) { ask.focus(); return; }
-        var turns = siteTry[b.id] = (siteTry[b.id] || []).concat([{ role: "user", content: q }]);
-        ask.value = "";
-        t.disabled = true;
-        paintTry(b);
-        var note = "";
-        var answer;
-        try {
-          var got = await siteCall(b, "POST", "/ask", { messages: turns.map(function (m) {
-            return { role: m.role, content: m.content }; }) });
-          answer = got.answer || "";
-          if (got.action) note = "Here a visitor would see the form for " + got.action.name + ".";
-          else if (got.offer_contact) note = "Here a visitor would be offered the contact form.";
-        } catch (e) { answer = e.message; }
-        siteTry[b.id] = turns.concat([{ role: "assistant", content: answer, note: note }]);
-        t.disabled = false;
-        paintTry(b);
-        ask.focus();
       }
     }
     document.addEventListener("toggle", function (ev) {
@@ -2857,13 +2855,6 @@
       }
       box.disabled = false;
     });
-    document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter" && ev.target.id === "form-site-ask") {
-        ev.preventDefault();
-        var send = document.getElementById("form-site-send");
-        if (send && !send.disabled) send.click();
-      }
-    });
     function siteHook(b) {
       return location.origin + "/api/tasks/sitebot/hook/" + b.hook_key;
     }
@@ -2881,7 +2872,7 @@
       var b = siteOf(editingId);
       if (b && (t.dataset.hook || /^wh-/.test(t.id))) { await hookClick(t, b); return; }
       if (b && (t.dataset.actRow || /^act-/.test(t.id))) { await actClick(t, b); return; }
-      if (b && /^form-site-(showcode|chats|save|reread|look-save|try-clear|send)$/.test(t.id)) {
+      if (b && /^form-site-(showcode|chats|save|reread|look-save)$/.test(t.id)) {
         await siteClick(t, b); return;
       }
       if (t.id === "form-site-copy" && b) {
